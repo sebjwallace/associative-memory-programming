@@ -6,6 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sebjwallace/associative-memory-programming/internal/value"
 )
 
 // runOutput is what :run shows below the text: the value given to every name,
@@ -22,6 +24,14 @@ type runOutput struct {
 type outputLine struct {
 	text    string
 	problem bool
+	name    string      // the name given a value, for a line that shows one
+	shown   value.Value // the value, so that a volume or cell set can be drawn
+}
+
+// drawable reports whether the line's value has a picture.
+func (line outputLine) drawable() bool {
+	volume, _ := pictured(line.shown)
+	return volume != nil
 }
 
 var (
@@ -63,7 +73,9 @@ func (editor *Editor) runText() *runOutput {
 	}
 	for index, binding := range bindings {
 		output.lines = append(output.lines, outputLine{
-			text: fmt.Sprintf("%-*s = %s", width, names[index], binding.Value.Show()),
+			text:  fmt.Sprintf("%-*s = %s", width, names[index], binding.Value.Show()),
+			name:  binding.Declaration.Name.Text,
+			shown: binding.Value,
 		})
 	}
 	if problem != nil {
@@ -109,12 +121,19 @@ func (editor *Editor) scrollOutput() {
 }
 
 // outputRows is how many rows the output pane takes: its lines and its title,
-// up to half the screen.
+// up to half the screen. When there are volumes to draw it takes the half
+// whatever is selected, so the pane doesn't jump as you move through it.
 func (editor *Editor) outputRows() int {
 	if editor.output == nil {
 		return 0
 	}
-	return min(len(editor.output.lines)+1, max(2, editor.height/2))
+	half := max(2, editor.height/2)
+	for _, line := range editor.output.lines {
+		if line.drawable() {
+			return half
+		}
+	}
+	return min(len(editor.output.lines)+1, half)
 }
 
 func (editor *Editor) outputLines() []string {
@@ -137,18 +156,44 @@ func (editor *Editor) outputLines() []string {
 	rule := outputRuleStyle.Render("──") + title + outputRuleStyle.Render(strings.Repeat("─", fill)) + closing
 	shown := []string{truncate(rule, editor.width)}
 
-	for index := output.top; index < len(output.lines) && index < output.top+room; index++ {
-		line := output.lines[index]
-		style := outputValueStyle
-		if line.problem {
-			style = outputProblemStyle
+	// In output mode, a selected volume or cell set is drawn beside the list.
+	var drawing []string
+	listWidth := editor.width
+	if editor.mode == outputMode && output.lines[output.selected].drawable() {
+		longest := 0
+		for _, line := range output.lines {
+			longest = max(longest, lipgloss.Width(line.text)+2)
 		}
-		text := " " + line.text
-		if editor.mode == outputMode && index == output.selected {
-			style = style.Reverse(true)
-			text = text + strings.Repeat(" ", max(0, editor.width-lipgloss.Width(text)))
+		listWidth = max(20, min(longest, editor.width/2))
+		selected := output.lines[output.selected]
+		volume, cells := pictured(selected.shown)
+		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room)
+	}
+
+	for row := 0; row < room; row++ {
+		index := output.top + row
+		text := ""
+		if index < len(output.lines) {
+			line := output.lines[index]
+			style := outputValueStyle
+			if line.problem {
+				style = outputProblemStyle
+			}
+			text = " " + line.text
+			if editor.mode == outputMode && index == output.selected {
+				style = style.Reverse(true)
+			}
+			text = truncate(text, listWidth)
+			text = style.Render(text + strings.Repeat(" ", max(0, listWidth-lipgloss.Width(text))))
 		}
-		shown = append(shown, truncate(style.Render(text), editor.width))
+		if drawing != nil {
+			text = truncate(text, listWidth)
+			text += strings.Repeat(" ", max(0, listWidth-lipgloss.Width(text))) + outputRuleStyle.Render(" │ ")
+			if row < len(drawing) {
+				text += drawing[row]
+			}
+		}
+		shown = append(shown, truncate(text, editor.width))
 	}
 	return shown
 }

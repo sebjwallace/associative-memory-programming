@@ -1,5 +1,6 @@
 // fruit.amp: one program that grows as AMP does.
-// Everything here runs today: open it in AMT and type :run to see every value.
+// Everything here runs today: open it in AMT and type :run to see every value,
+// then press tab and move with j and k: volumes and cell sets are drawn.
 // As each part of the language is built, this file gains the lines that use it.
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -48,6 +49,66 @@ let apple_share: Ratio = share_of(apple_cells, fruit_cells)
 let apple_fits: Bool = fits_in_density(apple_cells)
 let same_line: Bool = apple_line == cherry_line
 
+// ── Volumes ──────────────────────────────────────────────────────────────────
+// A volume is a bounded part of the substrate: cells numbered from 1, and the
+// share of them that may be active at once, as a range. A volume is a let, not
+// a const: it is part of the substrate, which changes as the program runs.
+
+let fruit: Volume = Volume(size: 64, density: 2% to 10%)
+
+// A function can make a volume to size, from what it will hold.
+fn sized_volume(word_count: Int, words_active: Int, headroom: Int) -> Volume {
+   let size: Int = word_count * cells_per_word
+   let most_active: Int = words_active * cells_per_word
+   let resting_density: Ratio = Ratio(most_active, size)
+   let rising_density: Ratio = resting_density * Ratio(headroom, 1)
+   return Volume(size: size, density: resting_density to rising_density)
+}
+
+let fruit_names: Volume = sized_volume(word_count: fruit_count, words_active: 1, headroom: 3)
+
+// ── Cell sets ────────────────────────────────────────────────────────────────
+// A cell set is a set of cells in one volume, and nothing more. Until encoders
+// arrive, each word is given a cell of fruit by hand.
+
+const apple_word: Int = 1
+const red_word: Int = 2
+const sweet_word: Int = 3
+const cherry_word: Int = 4
+const sour_word: Int = 5
+const lemon_word: Int = 6
+const yellow_word: Int = 7
+
+let apple: CellSet[fruit] = fruit{apple_word, red_word, sweet_word}
+let cherry: CellSet[fruit] = fruit{cherry_word, red_word, sour_word}
+let lemon: CellSet[fruit] = fruit{lemon_word, yellow_word, sour_word}
+let red: CellSet[fruit] = fruit{red_word}
+
+// The operators are the ones for sets and bits.
+let apple_or_lemon: CellSet[fruit] = apple + lemon        // everything in either
+let apple_and_cherry: CellSet[fruit] = apple & cherry     // what they share: red
+let only_apple: CellSet[fruit] = apple - cherry           // apple, sweet
+let where_they_differ: CellSet[fruit] = apple ^ cherry    // apple, sweet, cherry, sour
+let nothing_shared: CellSet[fruit] = apple & lemon        // empty, and valid
+
+let apple_is_red: Bool = red in apple
+let same_cells: Bool = apple_and_cherry == red
+let apple_size: Int = apple.size
+
+// A function over volumes is given the volume it works on, and its cell sets
+// belong to whichever volume it is given.
+fn shared_by(fruit: Volume, first: CellSet[fruit], second: CellSet[fruit]) -> CellSet[fruit] {
+   return first & second
+}
+
+let sour_pair: CellSet[fruit] = shared_by(fruit, cherry, lemon)
+
+// In the larger volume, each name takes cells_per_word cells.
+let apple_name: CellSet[fruit_names] = fruit_names{1, 2, 3, 4}
+let lemon_name: CellSet[fruit_names] = fruit_names{797, 798, 799, 800}
+let both_names: CellSet[fruit_names] = apple_name + lemon_name
+
 // ── Coming next ──────────────────────────────────────────────────────────────
-// Volumes and cell sets (chapter 5): let fruit: Volume = Volume(size: fruit_cells, ...)
-// Then encoders, assemblies, and asking the volume what it knows.
+// Encoders (chapter 6): words{"red"} instead of a hand-picked cell, and
+// fruit{words.encode(apple_line)} for a whole line at once.
+// Then assemblies, and asking the volume what it knows.

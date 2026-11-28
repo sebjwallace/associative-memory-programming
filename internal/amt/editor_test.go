@@ -28,6 +28,10 @@ func openEditor(t *testing.T, text string) *Editor {
 	return editor
 }
 
+func windowSize(width, height int) tea.WindowSizeMsg {
+	return tea.WindowSizeMsg{Width: width, Height: height}
+}
+
 // press sends keys to the editor. Each item is either a named key, written
 // <esc>, <enter>, <backspace>, <tab>, <ctrl+c>, <left>, <down> and so on, or
 // plain characters, each sent as typed.

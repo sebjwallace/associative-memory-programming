@@ -18,6 +18,7 @@ import (
 	"github.com/sebjwallace/associative-memory-programming/internal/check"
 	"github.com/sebjwallace/associative-memory-programming/internal/source"
 	"github.com/sebjwallace/associative-memory-programming/internal/syntax"
+	"github.com/sebjwallace/associative-memory-programming/internal/value"
 )
 
 type position struct {
@@ -47,6 +48,22 @@ type valueReport struct {
 	Type    string `json:"type"`
 	Value   string `json:"value"`
 	Line    int    `json:"line"`
+	// For a volume or a cell set, what AMT draws, so that it can be read
+	// exactly rather than from the shown text.
+	Volume *volumeReport `json:"volume,omitempty"`
+	Cells  *[]int        `json:"cells,omitempty"` // present, possibly empty, for every cell set
+}
+
+type volumeReport struct {
+	Name       string `json:"name"`
+	Size       int    `json:"size"`
+	Lowest     string `json:"lowest_density"`
+	Highest    string `json:"highest_density"`
+	MostActive int    `json:"most_active"`
+}
+
+func describeVolume(volume *value.Volume) *volumeReport {
+	return &volumeReport{volume.Name, volume.Size, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
 }
 
 const usage = "usage: amx tokens|check|run <file.amp>"
@@ -83,8 +100,17 @@ func main() {
 		var values []valueReport
 		for _, binding := range bindings {
 			declaration := binding.Declaration
-			values = append(values, valueReport{declaration.Keyword.Text, declaration.Name.Text,
-				string(binding.Type), binding.Value.Show(), declaration.Name.Start.Line})
+			report := valueReport{Keyword: declaration.Keyword.Text, Name: declaration.Name.Text,
+				Type: binding.Type.String(), Value: binding.Value.Show(), Line: declaration.Name.Start.Line}
+			switch shown := binding.Value.(type) {
+			case *value.Volume:
+				report.Volume = describeVolume(shown)
+			case value.CellSet:
+				report.Volume = describeVolume(shown.Volume())
+				indexes := append([]int{}, shown.Indexes()...)
+				report.Cells = &indexes
+			}
+			values = append(values, report)
 		}
 		if values != nil {
 			report["values"] = values
