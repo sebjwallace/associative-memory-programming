@@ -45,7 +45,7 @@ func TestWrappedLinesPreferRoundSquareRows(t *testing.T) {
 		{800, 50, 13, dotLook, 20},   // as dots it can't fit: as wide as fits, after the row numbers
 	}
 	for _, testCase := range cases {
-		layout := layOut(testVolume(t, "fruit", testCase.size), testCase.width, testCase.lines, testCase.look, 1)
+		layout := lineLayout(testCase.size, testCase.width, testCase.lines, testCase.look, "a line of cells with no shape")
 		if layout.columns != testCase.columns {
 			t.Errorf("%d cells in %d by %d as %v: %d to a row, expected %d", testCase.size, testCase.width,
 				testCase.lines, testCase.look, layout.columns, testCase.columns)
@@ -82,7 +82,7 @@ func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 	if !strings.Contains(text, "  1 █▄") || !strings.Contains(text, " 65  ▀") {
 		t.Errorf("the pixels should mark upper and lower cells by shape:\n%s", text)
 	}
-	for _, expected := range []string{"in some: ▀ upper cell, ▄ lower, █ both", "a line of cells with no shape, 32 to a row", "z to enlarge"} {
+	for _, expected := range []string{"in some: ▀ upper, ▄ lower, █ both", "a line of cells with no shape, 32 to a row", "z to enlarge"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("the picture should say %q:\n%s", expected, text)
 		}
@@ -92,7 +92,7 @@ func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 func TestPicturesSayWhenNotAllCellsFit(t *testing.T) {
 	huge := testVolume(t, "huge", 100000)
 	text := strings.Join(picture("huge", huge, nil, 40, 10, pixelLook, 1), "\n")
-	if !strings.Contains(text, "fit here") {
+	if !strings.Contains(text, "fit here") || !strings.Contains(text, "1–") {
 		t.Errorf("a volume too big to draw should say how much is shown:\n%s", text)
 	}
 }

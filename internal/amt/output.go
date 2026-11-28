@@ -30,8 +30,8 @@ type outputLine struct {
 
 // drawable reports whether the line's value has a picture.
 func (line outputLine) drawable() bool {
-	volume, _ := pictured(line.shown)
-	return volume != nil
+	holder, _ := pictured(line.shown)
+	return holder != nil
 }
 
 var (
@@ -169,8 +169,8 @@ func (editor *Editor) outputLines() []string {
 		}
 		listWidth = max(20, min(longest, editor.width/2))
 		selected := output.lines[output.selected]
-		volume, cells := pictured(selected.shown)
-		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room, editor.pictureLook, editor.layer)
+		holder, cells := pictured(selected.shown)
+		drawing = picture(selected.name, holder, cells, editor.width-listWidth-3, room, editor.pictureLook, editor.layer)
 	}
 
 	for row := 0; row < room; row++ {

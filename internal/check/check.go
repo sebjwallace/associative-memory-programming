@@ -32,7 +32,7 @@ type Declaration struct {
 // ordinaryTypes are the types with no parameters built so far.
 var ordinaryTypes = map[string]value.Type{
 	"Int": value.IntType, "Ratio": value.RatioType, "Text": value.TextType, "Bool": value.BoolType,
-	"Volume": value.VolumeType,
+	"Volume": value.VolumeType, "Space": value.SpaceType, "Palette": value.PaletteType,
 }
 
 // laterTypes are AMP's types that are specified but not built yet.
@@ -41,7 +41,7 @@ var laterTypes = map[string]string{
 	"Result": "results", "Heat": "heat", "HeatModel": "heat models", "Source": "sources",
 }
 
-const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume or CellSet[volume]"
+const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette or CellSet[volume or space]"
 
 // signature is what a call needs to know about a function.
 type signature struct {
@@ -56,10 +56,10 @@ type named struct {
 	isConst   bool
 	valueType value.Type // unknown when its declaration had a problem
 	what      string     // "a let", "a const", "a parameter"
-	// For a volume made from constants: its size and shape (nil for none),
-	// known before running.
-	volumeSize  int
-	volumeShape []int
+	// For a volume or space made from constants, what is known about it
+	// before running: its number of cells, and for a space, the space itself.
+	cellCount int
+	space     *value.Space
 }
 
 // scope is where an expression is checked: the top of the file, a function's
@@ -83,9 +83,9 @@ type checker struct {
 	top       *scope
 	constants eval.Values
 	calls     map[string][]syntax.Token // the functions each function calls
-	// volumeProblem is why the last knownVolume couldn't make a volume from
-	// its constants, if that was the reason.
-	volumeProblem error
+	// madeProblem is why the last knownHolder couldn't make a volume or space
+	// from its constants, if that was the reason.
+	madeProblem error
 }
 
 // Check checks a parsed file.
@@ -173,12 +173,12 @@ func (checker *checker) signature(function *syntax.Function) {
 		return
 	}
 
-	// The volumes a function is given are the only ones its signature can
-	// name, as in fn find(fruit: Volume) -> CellSet[fruit].
+	// The volumes and spaces a function is given are the only ones its
+	// signature can name, as in fn find(fruit: Volume) -> CellSet[fruit].
 	given := newScope(function)
 	for _, parameter := range function.Parameters {
-		if parameter.Type.Name.Text == "Volume" && len(parameter.Type.Parameters) == 0 {
-			given.visible[parameter.Name.Text] = named{token: parameter.Name, valueType: value.VolumeType, what: "a parameter"}
+		if holder, holds := ordinaryTypes[parameter.Type.Name.Text]; holds && holder.HoldsCells() && len(parameter.Type.Parameters) == 0 {
+			given.visible[parameter.Name.Text] = named{token: parameter.Name, valueType: holder, what: "a parameter"}
 		}
 	}
 
@@ -186,8 +186,8 @@ func (checker *checker) signature(function *syntax.Function) {
 	seen := map[string]bool{}
 	for _, parameter := range function.Parameters {
 		parameterType, ok := checker.typeExpr(parameter.Type, given)
-		if parameter.Mut != nil && ok && parameterType.Kind != value.VolumeKind {
-			checker.report(parameter.Mut.Start, parameter.Mut.End, "mut marks a volume that a function changes, "+
+		if parameter.Mut != nil && ok && !parameterType.HoldsCells() {
+			checker.report(parameter.Mut.Start, parameter.Mut.End, "mut marks a volume or space that a function changes, "+
 				"but %s is %s, and values never change", parameter.Name.Text, parameterType.Describe())
 			ok = false
 		}
@@ -257,12 +257,12 @@ func (checker *checker) declaration(declaration *syntax.Declaration, in *scope) 
 			name.Text, declaredType, valueType.Describe())
 		ok = false
 	}
-	if ok && declaredType.Kind == value.VolumeKind {
-		ok = checker.volumeDeclaration(declaration, in, &entry)
+	if ok && declaredType.HoldsCells() {
+		ok = checker.holderDeclaration(declaration, in, &entry)
 	}
-	if typeOK && declaration.IsConst() && (declaredType.Kind == value.VolumeKind || declaredType.Kind == value.CellSetKind) {
-		checker.report(declaration.Keyword.Start, declaration.Keyword.End, "a volume is part of the substrate, which changes as "+
-			"the program runs, so %s can't be a const: declare it with let", name.Text)
+	if typeOK && declaration.IsConst() && (declaredType.HoldsCells() || declaredType.Kind == value.CellSetKind) {
+		checker.report(declaration.Keyword.Start, declaration.Keyword.End, "volumes and spaces are part of the substrate, "+
+			"which changes as the program runs, so %s can't be a const: declare it with let", name.Text)
 		ok = false
 	}
 	if ok {
@@ -272,19 +272,21 @@ func (checker *checker) declaration(declaration *syntax.Declaration, in *scope) 
 	return declaredType, ok
 }
 
-// volumeDeclaration checks what makes a volume: a new volume must be made, so
-// that each volume has exactly one name, and the name in CellSet[fruit] always
-// means one volume. When its size comes from constants, it is worked out now.
-func (checker *checker) volumeDeclaration(declaration *syntax.Declaration, in *scope, entry *named) bool {
+// holderDeclaration checks what makes a volume or space: a new one must be
+// made, so that each has exactly one name, and the name in CellSet[fruit]
+// always means one of them. When it is made from constants, what can be known
+// about it is worked out now.
+func (checker *checker) holderDeclaration(declaration *syntax.Declaration, in *scope, entry *named) bool {
 	made := unwrap(declaration.Value)
 	if reference, isName := made.(*syntax.NameRef); isName {
-		checker.reportAt(declaration.Value, "%s is already a volume, and a volume has only one name: use %s itself",
+		checker.reportAt(declaration.Value, "%s already has a name, and a volume or space has only one: use %s itself",
 			reference.Name.Text, reference.Name.Text)
 		return false
 	}
-	if call, isCall := made.(*syntax.Call); isCall && call.Callee.Text == "Volume" {
-		if volume, known := checker.knownVolume(call, in); known {
-			entry.volumeSize, entry.volumeShape = volume.Size, volume.Shape
+	if call, isCall := made.(*syntax.Call); isCall {
+		if known, isKnown := checker.knownHolder(call, in); isKnown {
+			entry.cellCount = known.CellCount()
+			entry.space, _ = known.(*value.Space)
 		}
 	}
 	return true
@@ -329,10 +331,10 @@ func (checker *checker) body(function *syntax.Function) bool {
 			function.Name.Text, found.result.Describe(), resultType.Describe())
 		resultOK = false
 	}
-	if resultOK && resultType.Kind == value.VolumeKind {
+	if resultOK && resultType.HoldsCells() {
 		if reference, isName := unwrap(function.Result).(*syntax.NameRef); isName && in.visible[reference.Name.Text].what == "a parameter" {
-			checker.reportAt(function.Result, "%s returns a new volume, but %s was given to it, and a volume has only one name",
-				function.Name.Text, reference.Name.Text)
+			checker.reportAt(function.Result, "%s returns a new %s, but %s was given to it, and a %s has only one name",
+				function.Name.Text, strings.ToLower(resultType.String()), reference.Name.Text, strings.ToLower(resultType.String()))
 			resultOK = false
 		}
 	}
@@ -373,20 +375,20 @@ func (checker *checker) cellSetType(typeExpr *syntax.TypeExpr, in *scope) (value
 	volume := typeExpr.Parameters[0]
 	found, visible := in.visible[volume.Text]
 	switch {
-	case visible && found.valueType.Kind == value.VolumeKind:
+	case visible && found.valueType.HoldsCells():
 		return value.CellSetType(volume.Text), true
 	case visible && !found.valueType.Known():
 		return value.NoType, false // its declaration had a problem, already reported
 	case visible:
-		checker.report(volume.Start, volume.End, "%s is %s, not a volume: a CellSet belongs to a volume", volume.Text, found.valueType.Describe())
+		checker.report(volume.Start, volume.End, "%s is %s, not a volume or space: a CellSet belongs to one", volume.Text, found.valueType.Describe())
 	case in.function != nil && in.everywhere[volume.Text].Text == "" && checker.top.everywhere[volume.Text].Text != "":
-		checker.report(volume.Start, volume.End, "%s can only use the volumes it is given, but %s is a volume at the top of the file: "+
+		checker.report(volume.Start, volume.End, "%s can only use the volumes and spaces it is given, but %s is at the top of the file: "+
 			"give it to %s as a parameter, as in (%s: Volume, ...)", in.function.Name.Text, volume.Text, in.function.Name.Text, volume.Text)
 	case in.everywhere[volume.Text].Text != "":
-		checker.report(volume.Start, volume.End, "%s is used before it is declared, on line %d: declare the volume first",
+		checker.report(volume.Start, volume.End, "%s is used before it is declared, on line %d: declare it first",
 			volume.Text, in.everywhere[volume.Text].Start.Line)
 	default:
-		checker.report(volume.Start, volume.End, "there is no volume called %s here", volume.Text)
+		checker.report(volume.Start, volume.End, "there is no volume or space called %s here", volume.Text)
 	}
 	return value.NoType, false
 }
@@ -482,15 +484,15 @@ func (checker *checker) name(name syntax.Token, in *scope) (value.Type, bool) {
 	return found.valueType, true
 }
 
-// cells checks fruit{3, 7}: the cells picked from a volume by index.
+// cells checks fruit{3, 7}: the cells picked from a volume or space by index.
 func (checker *checker) cells(cells *syntax.Cells, in *scope) (value.Type, bool) {
-	volumeType, ok := checker.name(cells.Volume, in)
-	if ok && volumeType.Kind != value.VolumeKind {
-		checker.report(cells.Volume.Start, cells.Volume.End, "%s is %s, not a volume: { } picks cells from a volume",
-			cells.Volume.Text, volumeType.Describe())
+	holderType, ok := checker.name(cells.Volume, in)
+	if ok && !holderType.HoldsCells() {
+		checker.report(cells.Volume.Start, cells.Volume.End, "%s is %s, not a volume or space: { } picks cells from one",
+			cells.Volume.Text, holderType.Describe())
 		ok = false
 	}
-	size := in.visible[cells.Volume.Text].volumeSize
+	count := in.visible[cells.Volume.Text].cellCount
 	for _, element := range cells.Elements {
 		if literal, isLiteral := element.(*syntax.Literal); isLiteral && literal.Token.Kind == syntax.TextLit {
 			checker.reportAt(element, "a cell is picked by its index, a bare number: picking cells by a label in quotes, "+
@@ -503,11 +505,10 @@ func (checker *checker) cells(cells *syntax.Cells, in *scope) (value.Type, bool)
 			checker.reportAt(element, "a cell is picked by its index, an Int, but this is %s", elementType.Describe())
 			elementOK = false
 		}
-		if elementOK && size > 0 {
+		if elementOK && count > 0 {
 			if index, known := checker.constant(element, in); known {
-				sized := &value.Volume{Name: cells.Volume.Text, Size: size}
-				if _, outside := value.NewCellSet(sized, []value.Int{index.(value.Int)}); outside != nil {
-					checker.reportAt(element, "%s", outside.Error())
+				if place := index.(value.Int); place.Compare(1) < 0 || place.Compare(count) > 0 {
+					checker.reportAt(element, "%s", value.IndexError(place.Show(), cells.Volume.Text, count).Error())
 					elementOK = false
 				}
 			}
@@ -528,21 +529,26 @@ func (checker *checker) field(field *syntax.Field, in *scope) (value.Type, bool)
 	}
 	name := field.Name.Text
 	switch {
-	case targetType.Kind == value.VolumeKind && name == "size":
+	case (targetType.HoldsCells() || targetType.Kind == value.CellSetKind || targetType.Kind == value.PaletteKind) && name == "size":
 		return value.IntType, true
-	case targetType.Kind == value.CellSetKind && name == "size":
+	case targetType.Kind == value.SpaceKind && name == "capacity":
 		return value.IntType, true
-	case targetType.Kind == value.VolumeKind && (name == "activity" || name == "heat"):
-		checker.report(field.Name.Start, field.Name.End, "%s reads a volume as it runs, and volumes don't run yet: "+
+	case targetType.HoldsCells() && (name == "activity" || name == "heat"):
+		checker.report(field.Name.Start, field.Name.End, "%s reads a volume or space as it runs, and they don't run yet: "+
 			"activity and heat come with the engine", name)
-	case targetType.Kind == value.VolumeKind:
-		checker.report(field.Name.Start, field.Name.End, "a Volume has no field called %s: so far it has size", name)
-	case targetType.Kind == value.CellSetKind:
-		checker.report(field.Name.Start, field.Name.End, "a CellSet has no field called %s: so far it has size", name)
+	case targetType.Kind == value.SpaceKind:
+		checker.report(field.Name.Start, field.Name.End, "a Space has no field called %s: so far it has size and capacity", name)
+	case targetType.HoldsCells() || targetType.Kind == value.CellSetKind || targetType.Kind == value.PaletteKind:
+		checker.report(field.Name.Start, field.Name.End, "a %s has no field called %s: so far it has size", kindName(targetType), name)
 	default:
 		checker.report(field.Name.Start, field.Name.End, "%s values have no fields", targetType)
 	}
 	return value.NoType, false
+}
+
+// kindName is a type's name without its parameter: CellSet for CellSet[fruit].
+func kindName(valueType value.Type) string {
+	return strings.SplitN(valueType.String(), "[", 2)[0]
 }
 
 func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
@@ -552,6 +558,10 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		return checker.ratio(call, in)
 	case "Volume":
 		return checker.volume(call, in)
+	case "Space":
+		return checker.space(call, in)
+	case "Palette":
+		return checker.palette(call, in)
 	}
 	found, known := checker.functions[callee.Text]
 	switch {
@@ -559,8 +569,8 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		checker.report(callee.Start, callee.End, "%s is part of AMP, but %s aren't built yet", callee.Text, laterTypes[callee.Text])
 		return value.NoType, false
 	case !known && callee.Kind == syntax.TypeName:
-		checker.report(callee.Start, callee.End, "there is no type called %s to make: so far there are Ratio(top, bottom) "+
-			"and Volume(size:, density:)", callee.Text)
+		checker.report(callee.Start, callee.End, "there is no type called %s to make: so far there are Ratio(top, bottom), "+
+			"Volume(size:, density:), Space(shape:, capacity:, density:) and Palette(\"...\")", callee.Text)
 		return value.NoType, false
 	case !known:
 		checker.report(callee.Start, callee.End, "there is no function called %s", callee.Text)
@@ -587,7 +597,7 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 	// CellSet[apples].
 	given := map[string]string{}
 	for index, argument := range call.Arguments {
-		if index < len(parameters) && found.parameters[index].Kind == value.VolumeKind {
+		if index < len(parameters) && found.parameters[index].HoldsCells() {
 			if reference, isName := unwrap(argument.Value).(*syntax.NameRef); isName {
 				given[parameters[index].Name.Text] = reference.Name.Text
 			}
@@ -615,9 +625,9 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		}
 		expected, knownVolume := standIn(found.parameters[index])
 		switch {
-		case expected.Kind == value.VolumeKind && argumentType.Kind == value.VolumeKind && given[parameters[index].Name.Text] == "":
-			checker.reportAt(argument.Value, "pass a volume to %s by its name: declare it with let first, "+
-				"so that its cell sets have a volume to name", callee.Text)
+		case expected.HoldsCells() && argumentType == expected && given[parameters[index].Name.Text] == "":
+			checker.reportAt(argument.Value, "pass a %s to %s by its name: declare it with let first, "+
+				"so that its cell sets have something to name", strings.ToLower(expected.String()), callee.Text)
 			argumentOK = false
 		case knownVolume && argumentType != expected:
 			checker.reportAt(argument.Value, "%s's parameter %s is %s, but this is %s",
@@ -669,192 +679,6 @@ func (checker *checker) ratio(call *syntax.Call, in *scope) (value.Type, bool) {
 	return value.RatioType, ok
 }
 
-const volumeExample = "Volume(size: 64, density: 2% to 10%), or Volume(shape: [12, 8], density: 2% to 10%)"
-
-// volume checks Volume(size: 64, density: 2% to 10%), and the same with a
-// shape in place of the size: Volume(shape: [12, 8], ...). The density may
-// also be a single ratio, where it rests and rises no further.
-func (checker *checker) volume(call *syntax.Call, in *scope) (value.Type, bool) {
-	if len(call.Arguments) != 2 {
-		checker.reportAt(call, "Volume takes a size or a shape, and a density, labelled, as in %s; this call gives %d",
-			volumeExample, len(call.Arguments))
-		return value.NoType, false
-	}
-	first, second := call.Arguments[0].Label, call.Arguments[1].Label
-	if first == nil || (first.Text != "size" && first.Text != "shape") || second == nil || second.Text != "density" {
-		checker.reportAt(call, "Volume's values are labelled, a size or a shape and then a density, as in %s", volumeExample)
-		return value.NoType, false
-	}
-	ok := true
-	for index, argument := range call.Arguments {
-		if index == 0 && first.Text == "shape" {
-			ok = checker.shape(argument.Value, in) && ok
-			continue
-		}
-		if index == 0 {
-			sizeType, sizeOK := checker.expr(argument.Value, in)
-			if sizeOK && sizeType != value.IntType {
-				checker.reportAt(argument.Value, "a volume's size is how many cells it has, an Int, but this is %s", sizeType.Describe())
-				sizeOK = false
-			}
-			ok = ok && sizeOK
-			continue
-		}
-		for _, end := range densityEnds(argument.Value) {
-			endType, endOK := checker.expr(end, in)
-			if endOK && endType != value.RatioType {
-				checker.reportAt(end, "a volume's density is the share of its cells that may be active, a Ratio such as 2%%, "+
-					"but this is %s", endType.Describe())
-				endOK = false
-			}
-			ok = ok && endOK
-		}
-	}
-	if ok {
-		// Made from constants, the volume can be checked before running.
-		if _, known := checker.knownVolume(call, in); !known && checker.volumeProblem != nil {
-			checker.reportAt(call, "%s", checker.volumeProblem.Error())
-			checker.volumeProblem = nil
-			ok = false
-		}
-	}
-	return value.VolumeType, ok
-}
-
-// shape checks a volume's shape: so many places along each dimension, as in
-// [12, 8].
-func (checker *checker) shape(shape syntax.Expr, in *scope) bool {
-	list, isList := shape.(*syntax.List)
-	if !isList || len(list.Elements) == 0 {
-		checker.reportAt(shape, "a volume's shape is the number of places along each dimension, in brackets, as in shape: [12, 8]")
-		return false
-	}
-	ok := true
-	for _, along := range list.Elements {
-		alongType, alongOK := checker.expr(along, in)
-		if alongOK && alongType != value.IntType {
-			checker.reportAt(along, "a shape counts places along each dimension, in Ints, but this is %s", alongType.Describe())
-			alongOK = false
-		}
-		ok = ok && alongOK
-	}
-	return ok
-}
-
-// method checks a method call on a value: so far, table.at(3, 2), the cell at
-// those coordinates of a shaped volume.
-func (checker *checker) method(method *syntax.Method, in *scope) (value.Type, bool) {
-	targetType, ok := checker.expr(method.Target, in)
-	if !ok {
-		return value.NoType, false
-	}
-	name := method.Name
-	switch {
-	case targetType.Kind == value.VolumeKind && name.Text == "at":
-	case name.Text == "encode":
-		checker.report(name.Start, name.End, "encode is a method of an encoder, and encoders aren't built yet")
-		return value.NoType, false
-	case targetType.Kind == value.VolumeKind:
-		checker.report(name.Start, name.End, "a Volume has no method called %s: so far it has .at(...), for a shaped volume", name.Text)
-		return value.NoType, false
-	default:
-		checker.report(name.Start, name.End, "%s has no methods", targetType.Describe())
-		return value.NoType, false
-	}
-
-	reference, isName := unwrap(method.Target).(*syntax.NameRef)
-	if !isName {
-		checker.reportAt(method.Target, "use .at on a volume by its name, so the cell set it gives has a volume to name")
-		return value.NoType, false
-	}
-	volume := reference.Name.Text
-	known := in.visible[volume]
-	if known.volumeSize > 0 && known.volumeShape == nil {
-		checker.report(name.Start, name.End, "%s has no shape, so its cells have no coordinates: make it with "+
-			"Volume(shape: [...], ...) to use .at, or pick cells by index, as in %s{3}", volume, volume)
-		return value.NoType, false
-	}
-	if known.volumeShape != nil && len(method.Arguments) != len(known.volumeShape) {
-		checker.reportAt(method, "%s has %d dimensions, so .at takes %d coordinates, but this gives %d", volume,
-			len(known.volumeShape), len(known.volumeShape), len(method.Arguments))
-		return value.NoType, false
-	}
-	for dimension, argument := range method.Arguments {
-		if argument.Label != nil {
-			checker.report(argument.Label.Start, argument.Label.End, "coordinates have no labels: write %s.at(3, 2)", volume)
-			ok = false
-		}
-		coordinateType, coordinateOK := checker.expr(argument.Value, in)
-		if coordinateOK && coordinateType != value.IntType {
-			checker.reportAt(argument.Value, "a coordinate is a place along a dimension, an Int, but this is %s", coordinateType.Describe())
-			coordinateOK = false
-		}
-		if coordinateOK && known.volumeShape != nil {
-			if coordinate, constant := checker.constant(argument.Value, in); constant {
-				place := coordinate.(value.Int)
-				if place.Compare(1) < 0 || place.Compare(known.volumeShape[dimension]) > 0 {
-					checker.reportAt(argument.Value, "%s", value.CoordinateError(place.Show(), volume, dimension, known.volumeShape).Error())
-					coordinateOK = false
-				}
-			}
-		}
-		ok = ok && coordinateOK
-	}
-	if !ok {
-		return value.NoType, false
-	}
-	return value.CellSetType(volume), true
-}
-
-// densityEnds gives the ends of a density: both ends of a range, or the one
-// ratio when it is a single value.
-func densityEnds(density syntax.Expr) []syntax.Expr {
-	if spread, isRange := density.(*syntax.Range); isRange {
-		return []syntax.Expr{spread.Low, spread.High}
-	}
-	return []syntax.Expr{density}
-}
-
-// knownVolume makes the volume a Volume(...) call describes, when its size and
-// density come from constants. When they do but no volume can be made, the
-// reason is left in volumeProblem.
-func (checker *checker) knownVolume(call *syntax.Call, in *scope) (*value.Volume, bool) {
-	checker.volumeProblem = nil
-	if len(call.Arguments) != 2 {
-		return nil, false
-	}
-	ends := densityEnds(call.Arguments[1].Value)
-	lowest, lowestKnown := checker.constant(ends[0], in)
-	highest, highestKnown := checker.constant(ends[len(ends)-1], in)
-	if !lowestKnown || !highestKnown {
-		return nil, false
-	}
-	var volume *value.Volume
-	var problem error
-	if list, isShape := call.Arguments[0].Value.(*syntax.List); isShape && call.Arguments[0].Label.Text == "shape" {
-		var shape []value.Int
-		for _, along := range list.Elements {
-			known, isKnown := checker.constant(along, in)
-			if !isKnown {
-				return nil, false
-			}
-			shape = append(shape, known.(value.Int))
-		}
-		volume, problem = value.NewShapedVolume(shape, lowest.(value.Ratio), highest.(value.Ratio))
-	} else {
-		size, sizeKnown := checker.constant(call.Arguments[0].Value, in)
-		if !sizeKnown {
-			return nil, false
-		}
-		volume, problem = value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
-	}
-	if problem != nil {
-		checker.volumeProblem = problem
-		return nil, false
-	}
-	return volume, true
-}
-
 // constant works out an expression's value before running, when it is made
 // only from literals and constants. It reports nothing: when the value can't
 // be known yet, it is checked when the program runs.
@@ -879,8 +703,17 @@ func isConstant(expr syntax.Expr, in *scope) bool {
 		return isConstant(expr.Operand, in)
 	case *syntax.Binary:
 		return isConstant(expr.Left, in) && isConstant(expr.Right, in)
+	case *syntax.Range:
+		return isConstant(expr.Low, in) && isConstant(expr.High, in)
+	case *syntax.List:
+		for _, element := range expr.Elements {
+			if !isConstant(element, in) {
+				return false
+			}
+		}
+		return true
 	case *syntax.Call:
-		if expr.Callee.Text != "Ratio" {
+		if expr.Callee.Text != "Ratio" && expr.Callee.Text != "Palette" {
 			return false
 		}
 		for _, argument := range expr.Arguments {

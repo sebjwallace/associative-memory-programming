@@ -54,20 +54,72 @@ type valueReport struct {
 	// For a volume or a cell set, what AMT draws, so that it can be read
 	// exactly rather than from the shown text.
 	Volume *volumeReport `json:"volume,omitempty"`
-	Cells  *[]int        `json:"cells,omitempty"` // present, possibly empty, for every cell set
+	Space  *spaceReport  `json:"space,omitempty"`
+	Cells  *[]int        `json:"cells,omitempty"`  // present, possibly empty, for every cell set
+	Points []heldReport  `json:"points,omitempty"` // for a cell set of a space: the points it holds values at
 }
 
 type volumeReport struct {
 	Name       string `json:"name"`
 	Size       int    `json:"size"`
-	Shape      []int  `json:"shape,omitempty"` // places along each dimension; cells run along the first fastest
 	Lowest     string `json:"lowest_density"`
 	Highest    string `json:"highest_density"`
 	MostActive int    `json:"most_active"`
 }
 
 func describeVolume(volume *value.Volume) *volumeReport {
-	return &volumeReport{volume.Name, volume.Size, volume.Shape, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
+	return &volumeReport{volume.Name, volume.Size, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
+}
+
+// spaceReport describes a space: its cells run point by point, and points run
+// along the first dimension fastest.
+type spaceReport struct {
+	Name     string   `json:"name"`
+	Shape    []int    `json:"shape"`
+	Capacity int      `json:"capacity"`
+	Palette  []string `json:"palette,omitempty"`
+	Lowest   int      `json:"lowest_density"`
+	Highest  int      `json:"highest_density"`
+	Size     int      `json:"size"`
+}
+
+// heldReport is one point of a cell set of a space, and the values it holds:
+// palette entries when the space has a palette, positions otherwise.
+type heldReport struct {
+	At     []int    `json:"at"`
+	Values []string `json:"values"`
+}
+
+func describeSpace(space *value.Space) *spaceReport {
+	report := &spaceReport{Name: space.Name, Shape: space.Shape, Capacity: space.Capacity, Lowest: space.Lowest,
+		Highest: space.Highest, Size: space.CellCount()}
+	if space.Palette != nil {
+		for position := 1; position <= space.Palette.Size(); position++ {
+			report.Palette = append(report.Palette, space.Palette.Entry(position))
+		}
+	}
+	return report
+}
+
+func describePoints(space *value.Space, cells value.CellSet) []heldReport {
+	points := []heldReport{}
+	for point := 1; point <= space.Points(); point++ {
+		var values []string
+		for position := 1; position <= space.Capacity; position++ {
+			if !cells.Has(space.Cell(point, position)) {
+				continue
+			}
+			if space.Palette != nil {
+				values = append(values, space.Palette.Entry(position))
+			} else {
+				values = append(values, fmt.Sprint(position))
+			}
+		}
+		if values != nil {
+			points = append(points, heldReport{At: space.Coordinates(point), Values: values})
+		}
+	}
+	return points
 }
 
 const usage = "usage: amx tokens|check|run|trace <file.amp>"
@@ -164,8 +216,16 @@ func describeDrawable(report *valueReport, shown value.Value) {
 	switch shown := shown.(type) {
 	case *value.Volume:
 		report.Volume = describeVolume(shown)
+	case *value.Space:
+		report.Space = describeSpace(shown)
 	case value.CellSet:
-		report.Volume = describeVolume(shown.Volume())
+		switch holder := shown.Holder().(type) {
+		case *value.Volume:
+			report.Volume = describeVolume(holder)
+		case *value.Space:
+			report.Space = describeSpace(holder)
+			report.Points = describePoints(holder, shown)
+		}
 		indexes := append([]int{}, shown.Indexes()...)
 		report.Cells = &indexes
 	}

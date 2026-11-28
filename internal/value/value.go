@@ -18,12 +18,14 @@ const (
 	TextKind
 	BoolKind
 	VolumeKind
+	SpaceKind
+	PaletteKind
 	CellSetKind
 )
 
 var kindNames = map[Kind]string{
 	IntKind: "Int", RatioKind: "Ratio", TextKind: "Text", BoolKind: "Bool",
-	VolumeKind: "Volume", CellSetKind: "CellSet",
+	VolumeKind: "Volume", SpaceKind: "Space", PaletteKind: "Palette", CellSetKind: "CellSet",
 }
 
 // Type is a type a value can have. Types that belong to a volume, such as
@@ -35,13 +37,20 @@ type Type struct {
 }
 
 var (
-	NoType     = Type{}
-	IntType    = Type{Kind: IntKind}
-	RatioType  = Type{Kind: RatioKind}
-	TextType   = Type{Kind: TextKind}
-	BoolType   = Type{Kind: BoolKind}
-	VolumeType = Type{Kind: VolumeKind}
+	NoType      = Type{}
+	IntType     = Type{Kind: IntKind}
+	RatioType   = Type{Kind: RatioKind}
+	TextType    = Type{Kind: TextKind}
+	BoolType    = Type{Kind: BoolKind}
+	VolumeType  = Type{Kind: VolumeKind}
+	SpaceType   = Type{Kind: SpaceKind}
+	PaletteType = Type{Kind: PaletteKind}
 )
+
+// HoldsCells reports whether values of the type hold cells: volumes and spaces.
+func (valueType Type) HoldsCells() bool {
+	return valueType.Kind == VolumeKind || valueType.Kind == SpaceKind
+}
 
 // CellSetType is the type of a cell set in the named volume: CellSet[fruit].
 func CellSetType(volume string) Type { return Type{Kind: CellSetKind, Volume: volume} }
@@ -106,6 +115,9 @@ func (ratio Ratio) Show() string {
 	return shown
 }
 
+// String gives the text itself, without quotes.
+func (text Text) String() string { return text.text }
+
 // Show gives text in quotes, as it is written.
 func (text Text) Show() string { return `"` + text.text + `"` }
 
@@ -141,6 +153,14 @@ func NewRatio(numerator, denominator Int) (Ratio, error) {
 
 func NewText(text string) Text { return Text{text} }
 func NewBool(truth bool) Bool  { return Bool{truth} }
+
+// Small gives a whole number as a Go int, when it is small enough to be one.
+func (whole Int) Small() (int, bool) {
+	if !whole.number.IsInt64() || whole.number.Int64() > 1<<40 || whole.number.Int64() < -(1<<40) {
+		return 0, false
+	}
+	return int(whole.number.Int64()), true
+}
 
 // Compare compares a whole number with a Go int: -1, 0 or 1.
 func (whole Int) Compare(other int) int { return whole.number.Cmp(big.NewInt(int64(other))) }

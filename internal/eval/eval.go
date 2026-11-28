@@ -110,10 +110,17 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 			return nil, problem
 		}
 		switch target := target.(type) {
+		case *value.Space:
+			if expr.Name.Text == "capacity" {
+				return value.NewIntFromGo(target.Capacity), nil
+			}
+			return value.NewIntFromGo(target.CellCount()), nil
 		case *value.Volume:
 			return value.NewIntFromGo(target.Size), nil
 		case value.CellSet:
 			return value.NewIntFromGo(target.Count()), nil
+		case *value.Palette:
+			return value.NewIntFromGo(target.Size()), nil
 		}
 		return nil, problemAt(expr, fmt.Sprintf("%s has no field called %s", target.Type(), expr.Name.Text))
 	}
@@ -121,9 +128,9 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 }
 
 func cells(expr *syntax.Cells, scope Scope) (value.Value, *source.Problem) {
-	volume, isVolume := scope.Values[expr.Volume.Text].(*value.Volume)
-	if !isVolume {
-		return nil, problemAt(expr, fmt.Sprintf("%s is not a volume", expr.Volume.Text))
+	volume, holds := scope.Values[expr.Volume.Text].(value.Holder)
+	if !holds {
+		return nil, problemAt(expr, fmt.Sprintf("%s is not a volume or space", expr.Volume.Text))
 	}
 	indexes := make([]value.Int, 0, len(expr.Elements))
 	for _, element := range expr.Elements {
@@ -143,77 +150,119 @@ func cells(expr *syntax.Cells, scope Scope) (value.Value, *source.Problem) {
 	return picked, nil
 }
 
-// volume makes Volume(size: ..., density: low to high), or with a shape in
-// place of the size, or with one density.
+// volume makes Volume(size: ..., density: low to high), or with one density.
 func volume(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
-	var shape []value.Int
-	var size value.Value
-	if list, isShape := expr.Arguments[0].Value.(*syntax.List); isShape {
-		for _, element := range list.Elements {
-			along, problem := Expr(element, scope)
-			if problem != nil {
-				return nil, problem
-			}
-			shape = append(shape, along.(value.Int))
-		}
-	} else {
-		worked, problem := Expr(expr.Arguments[0].Value, scope)
-		if problem != nil {
-			return nil, problem
-		}
-		size = worked
-	}
-	density := expr.Arguments[1].Value
-	low, high := density, density
-	if spread, isRange := density.(*syntax.Range); isRange {
-		low, high = spread.Low, spread.High
-	}
-	lowest, problem := Expr(low, scope)
+	size, problem := Expr(expr.Arguments[0].Value, scope)
 	if problem != nil {
 		return nil, problem
 	}
-	highest, problem := Expr(high, scope)
+	lowest, highest, problem := density(expr.Arguments[1].Value, scope)
 	if problem != nil {
 		return nil, problem
 	}
-	var made *value.Volume
-	var failure error
-	if shape != nil {
-		made, failure = value.NewShapedVolume(shape, lowest.(value.Ratio), highest.(value.Ratio))
-	} else {
-		made, failure = value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
-	}
+	made, failure := value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
 	if failure != nil {
 		return nil, problemAt(expr, failure.Error())
 	}
 	return made, nil
 }
 
-// method works out a method call: so far, table.at(3, 2).
+// space makes Space(shape: [...], capacity: ... or palette: ..., density: ...).
+func space(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
+	var shape []value.Int
+	for _, element := range expr.Arguments[0].Value.(*syntax.List).Elements {
+		along, problem := Expr(element, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		shape = append(shape, along.(value.Int))
+	}
+	holds, problem := Expr(expr.Arguments[1].Value, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	capacity, palette := value.NewIntFromGo(0), (*value.Palette)(nil)
+	if expr.Arguments[1].Label.Text == "palette" {
+		palette = holds.(*value.Palette)
+	} else {
+		capacity = holds.(value.Int)
+	}
+	lowest, highest, problem := density(expr.Arguments[2].Value, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	made, failure := value.NewSpace(shape, capacity, palette, lowest.(value.Int), highest.(value.Int))
+	if failure != nil {
+		return nil, problemAt(expr, failure.Error())
+	}
+	return made, nil
+}
+
+// density works out the ends of a density: low to high, or one value for both.
+func density(spread syntax.Expr, scope Scope) (value.Value, value.Value, *source.Problem) {
+	low, high := spread, spread
+	if ends, isRange := spread.(*syntax.Range); isRange {
+		low, high = ends.Low, ends.High
+	}
+	lowest, problem := Expr(low, scope)
+	if problem != nil {
+		return nil, nil, problem
+	}
+	highest, problem := Expr(high, scope)
+	if problem != nil {
+		return nil, nil, problem
+	}
+	return lowest, highest, nil
+}
+
+// method works out a method call: so far, space.at(x, y) and space.of(value).
 func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
 	target, problem := Expr(expr.Target, scope)
 	if problem != nil {
 		return nil, problem
 	}
-	volume := target.(*value.Volume)
-	var coordinates []value.Int
+	space := target.(*value.Space)
+	var arguments []value.Value
 	for _, argument := range expr.Arguments {
-		coordinate, problem := Expr(argument.Value, scope)
+		worked, problem := Expr(argument.Value, scope)
 		if problem != nil {
 			return nil, problem
 		}
-		coordinates = append(coordinates, coordinate.(value.Int))
+		arguments = append(arguments, worked)
 	}
-	cell, failure := volume.At(coordinates)
+	var cells value.CellSet
+	var failure error
+	switch {
+	case expr.Name.Text == "at":
+		var coordinates []value.Int
+		for _, coordinate := range arguments {
+			coordinates = append(coordinates, coordinate.(value.Int))
+		}
+		cells, failure = space.At(coordinates)
+	default:
+		switch chosen := arguments[0].(type) {
+		case value.Int:
+			position, small := chosen.Small()
+			if !small {
+				position = 0
+			}
+			cells, failure = space.Of(position)
+		case value.Text:
+			cells, failure = space.OfEntry(chosen.String())
+		}
+	}
 	if failure != nil {
 		return nil, problemAt(expr, failure.Error())
 	}
-	return cell, nil
+	return cells, nil
 }
 
 func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
-	if expr.Callee.Text == "Volume" {
+	switch expr.Callee.Text {
+	case "Volume":
 		return volume(expr, scope)
+	case "Space":
+		return space(expr, scope)
 	}
 	var arguments []value.Value
 	for _, argument := range expr.Arguments {
@@ -223,12 +272,19 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 		}
 		arguments = append(arguments, argumentValue)
 	}
-	if expr.Callee.Text == "Ratio" {
+	switch expr.Callee.Text {
+	case "Ratio":
 		ratio, failure := value.NewRatio(arguments[0].(value.Int), arguments[1].(value.Int))
 		if failure != nil {
 			return nil, problemAt(expr, failure.Error())
 		}
 		return ratio, nil
+	case "Palette":
+		palette, failure := value.NewPalette(arguments[0].(value.Text).String())
+		if failure != nil {
+			return nil, problemAt(expr, failure.Error())
+		}
+		return palette, nil
 	}
 	function, known := scope.Functions[expr.Callee.Text]
 	if !known {
@@ -265,12 +321,15 @@ func callFunction(function *syntax.Function, callLine int, arguments []value.Val
 	return result, nil
 }
 
-// bind gives a value to a declaration's name. A new volume takes the name of
-// the let that holds it: the name its cell sets are shown with. A volume made
-// inside a function and returned takes the name it is given by the caller.
+// bind gives a value to a declaration's name. A new volume or space takes the
+// name of the let that holds it: the name its cell sets are shown with. One
+// made inside a function and returned takes the name given by the caller.
 func bind(declaration *syntax.Declaration, bound value.Value) value.Value {
-	if volume, isVolume := bound.(*value.Volume); isVolume {
-		volume.Name = declaration.Name.Text
+	switch holder := bound.(type) {
+	case *value.Volume:
+		holder.Name = declaration.Name.Text
+	case *value.Space:
+		holder.Name = declaration.Name.Text
 	}
 	return bound
 }

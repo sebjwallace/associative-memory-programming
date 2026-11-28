@@ -122,18 +122,18 @@ func TestVolumesMadeWhenRunningAreCheckedThen(t *testing.T) {
 }
 
 func TestVolumeConstructorProblems(t *testing.T) {
-	expectProblem(t, "let fruit: Volume = Volume(64, 2%)", source.Checking, 1, 21, "labelled, a size or a shape and then a density")
-	expectProblem(t, "let fruit: Volume = Volume(density: 2%, size: 64)", source.Checking, 1, 21, "labelled, a size or a shape and then a density")
-	expectProblem(t, "let fruit: Volume = Volume(size: 64)", source.Checking, 1, 21, "takes a size or a shape, and a density")
+	expectProblem(t, "let fruit: Volume = Volume(64, 2%)", source.Checking, 1, 21, "Volume's values are labelled")
+	expectProblem(t, "let fruit: Volume = Volume(density: 2%, size: 64)", source.Checking, 1, 21, "Volume's values are labelled")
+	expectProblem(t, "let fruit: Volume = Volume(size: 64)", source.Checking, 1, 21, "Volume takes 2 values, labelled")
 	expectProblem(t, "let fruit: Volume = Volume(size: 2%, density: 2%)", source.Checking, 1, 34, "a volume's size is how many cells it has, an Int")
-	expectProblem(t, "let fruit: Volume = Volume(size: 64, density: 2 to 10%)", source.Checking, 1, 47, "a Ratio such as 2%")
+	expectProblem(t, "let fruit: Volume = Volume(size: 64, density: 2 to 10%)", source.Checking, 1, 47, "a volume's density is the share of its cells that may be active, a Ratio")
 	expectProblem(t, "let spread: Bool = 2% to 10% == 2%", source.Checking, 1, 20, "can only be a volume's density")
 }
 
 func TestVolumesHaveOneName(t *testing.T) {
-	expectProblem(t, fruitVolume+"let same_fruit: Volume = fruit", source.Checking, 2, 26, "a volume has only one name")
+	expectProblem(t, fruitVolume+"let same_fruit: Volume = fruit", source.Checking, 2, 26, "a volume or space has only one")
 	expectProblem(t, "const fruit: Volume = Volume(size: 64, density: 2%)", source.Checking, 1, 1, "can't be a const")
-	expectProblem(t, fruitVolume+"let both: Bool = fruit == fruit", source.Checking, 2, 18, "each volume is itself")
+	expectProblem(t, fruitVolume+"let both: Bool = fruit == fruit", source.Checking, 2, 18, "can't compare volumes or spaces with ==")
 }
 
 func TestCellSetsOfDifferentVolumesNeverMix(t *testing.T) {
@@ -152,15 +152,15 @@ func TestCellSetsOfDifferentVolumesNeverMix(t *testing.T) {
 
 func TestCellSetTypeProblems(t *testing.T) {
 	expectProblem(t, fruitVolume+"let apple: CellSet = fruit{1}", source.Checking, 2, 12, "written in brackets: CellSet[fruit]")
-	expectProblem(t, fruitVolume+"let apple: CellSet[plum] = fruit{1}", source.Checking, 2, 20, "no volume called plum")
+	expectProblem(t, fruitVolume+"let apple: CellSet[plum] = fruit{1}", source.Checking, 2, 20, "no volume or space called plum")
 	expectProblem(t, fruitVolume+"let apple_count: Int = 3\nlet apple: CellSet[apple_count] = fruit{1}", source.Checking, 3, 20,
-		"apple_count is an Int, not a volume: a CellSet belongs to a volume")
+		"apple_count is an Int, not a volume or space: a CellSet belongs to one")
 	expectProblem(t, "let apple_count: Int = 3\nlet apple: Int = apple_count{1}", source.Checking, 2, 18,
-		"apple_count is an Int, not a volume: { } picks cells from a volume")
+		"apple_count is an Int, not a volume or space: { } picks cells from one")
 	expectProblem(t, "let apple: CellSet[fruit] = 1\n"+fruitVolume, source.Checking, 1, 20, "used before it is declared, on line 2")
 	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{"apple"}`, source.Checking, 2, 35, "comes with encoders")
 	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{2%}`, source.Checking, 2, 35, "an Int, but this is a Ratio")
-	expectProblem(t, fruitVolume+"let busy: CellSet[fruit] = fruit.activity", source.Checking, 2, 34, "volumes don't run yet")
+	expectProblem(t, fruitVolume+"let busy: CellSet[fruit] = fruit.activity", source.Checking, 2, 34, "they don't run yet")
 	expectProblem(t, fruitVolume+"let colour: Int = fruit{1}.colour", source.Checking, 2, 28, "a CellSet has no field called colour")
 	expectProblem(t, fruitVolume+"let digits: Int = fruit.size.size", source.Checking, 2, 30, "Int values have no fields")
 }
@@ -223,15 +223,15 @@ func TestFunctionsOverVolumesKeepVolumesApart(t *testing.T) {
 
 func TestFunctionsSeeOnlyTheVolumesTheyAreGiven(t *testing.T) {
 	expectProblem(t, fruitVolume+"fn first_cell(apples: Volume) -> CellSet[fruit] {\n   return apples{1}\n}", source.Checking, 2, 42,
-		"first_cell can only use the volumes it is given, but fruit is a volume at the top of the file")
+		"first_cell can only use the volumes and spaces it is given, but fruit is at the top of the file")
 	expectProblem(t, fruitVolume+"fn count_cells() -> Int {\n   return fruit.size\n}", source.Checking, 3, 11,
 		"pass it in as a parameter")
 	expectProblem(t, "fn make(size: Int) -> CellSet[scratch] {\n   let scratch: Volume = Volume(size: size, density: 50%)\n   return scratch{1}\n}",
-		source.Checking, 1, 31, "there is no volume called scratch here")
+		source.Checking, 1, 31, "there is no volume or space called scratch here")
 	expectProblem(t, "fn passed(fruit: Volume) -> Volume {\n   return fruit\n}", source.Checking, 2, 11,
 		"returns a new volume, but fruit was given to it")
 	expectProblem(t, "fn count(apple_count: mut Int) -> Int {\n   return apple_count\n}", source.Checking, 1, 23,
-		"mut marks a volume that a function changes")
+		"mut marks a volume or space that a function changes")
 }
 
 func TestMutIsAllowedOnVolumes(t *testing.T) {

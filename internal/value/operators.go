@@ -52,9 +52,12 @@ func BinaryType(operator Operator, left, right Type) (Type, error) {
 		return NoType, fmt.Errorf("%s works on cell sets, but these are %s and %s", operator, left.Describe(), right.Describe())
 	}
 	verb := numberVerbs[operator]
-	if left.Kind == VolumeKind || right.Kind == VolumeKind {
-		return NoType, fmt.Errorf("can't %s volumes with %s: each volume is itself; to compare what they hold, "+
+	switch {
+	case left.HoldsCells() || right.HoldsCells():
+		return NoType, fmt.Errorf("can't %s volumes or spaces with %s: each one is itself; to compare what they hold, "+
 			"compare their sizes or their cell sets", verb, operator)
+	case left.Kind == PaletteKind || right.Kind == PaletteKind:
+		return NoType, fmt.Errorf("can't %s palettes with %s", verb, operator)
 	}
 	if left != right {
 		message := fmt.Sprintf("can't %s %s and %s with %s: AMP never converts between types silently",

@@ -11,18 +11,20 @@ import (
 	"github.com/sebjwallace/associative-memory-programming/internal/value"
 )
 
-// A picture of a volume shows every cell, and marks the cells of a cell set.
-// It has two looks:
+// A picture shows a volume or a space, and marks the cells of a cell set.
 //
-//   - pixels (the default): one cell is one pixel. A character is about twice
-//     as tall as it is wide, so each character holds two cells, one above the
-//     other, and a 64 by 32 grid fits in 64 columns and 16 lines.
-//   - dots: one cell is a mark and a space, with room to count cells along a
-//     row. Larger, for reading individual cells.
+//   - A volume has no shape: it is a line of cells, folded into rows to fit,
+//     and the picture says so, since cells above and below each other are not
+//     neighbours.
+//   - A space is drawn at its shape: across along the rows, down the side,
+//     and deep one layer at a time. A space whose points hold one cell each is
+//     drawn as pixels, a point to a pixel. A space whose points hold several
+//     cells is drawn a character to a point, showing which value each point
+//     holds: through its palette, so a page reads as its text.
 //
-// A volume without a shape is a line of cells, numbered from 1. It is drawn
-// wrapped into rows to fit, and says so: the rows are only a way of fitting it
-// on the screen, and cells above and below each other aren't neighbours.
+// Pixels (the default look) put two rows in each line of text, since a
+// character is about twice as tall as it is wide; dots (z) give each unit a
+// mark and a space, larger, for counting along a row.
 
 type look int
 
@@ -39,60 +41,127 @@ func (current look) other() look {
 }
 
 const (
-	cellInSet  = "●"
-	cellOutSet = "·"
+	cellInSet     = "●"
+	cellOutSet    = "·"
+	emptyPoint    = "·"
+	severalValues = "◆"
 )
+
+// defaultGlyphs draw the values of a space with no palette, by position.
+const defaultGlyphs = "123456789abcdefghijklmnopqrstuvwxyz"
 
 var (
 	inSetColour  = lipgloss.Color("3") // the cells of the set
-	outSetColour = lipgloss.Color("8") // the volume's other cells
+	outSetColour = lipgloss.Color("8") // the other cells
 
 	pictureTitleStyle = lipgloss.NewStyle().Bold(true)
 	pictureNoteStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	inSetStyle        = lipgloss.NewStyle().Foreground(inSetColour).Bold(true)
 	outSetStyle       = lipgloss.NewStyle().Foreground(outSetColour)
+	severalStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
 )
 
-// niceColumns are the row lengths a wrapped line of cells may use: round
+// niceColumns are the row lengths a line of cells may be folded into: round
 // numbers, so the index of any cell is easy to find from its row's first.
 var niceColumns = []int{4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256}
 
-// pictured gives what a value draws as: the volume, and the cell set if it is
-// one. Values that aren't drawn give nil.
-func pictured(shown value.Value) (*value.Volume, *value.CellSet) {
+// pictured gives what a value draws as: the volume or space, and the cell set
+// if it is one. Values that aren't drawn give nil.
+func pictured(shown value.Value) (value.Holder, *value.CellSet) {
 	switch shown := shown.(type) {
 	case *value.Volume:
 		return shown, nil
+	case *value.Space:
+		return shown, nil
 	case value.CellSet:
-		return shown.Volume(), &shown
+		return shown.Holder(), &shown
 	}
 	return nil, nil
 }
 
-// picture draws a volume, and a cell set's cells in it, in at most width
-// columns and height rows: a title, a line saying what is shown, the cells,
-// and two lines saying how to read them. A three-dimensional volume is drawn
-// one layer at a time; layer counts from 1.
-func picture(name string, volume *value.Volume, cells *value.CellSet, width, height int, chosen look, layer int) []string {
-	lines := []string{pictureTitleStyle.Render(name)}
-	if cells != nil {
-		lines = append(lines, fmt.Sprintf("%d of %d cells of %s", cells.Count(), volume.Size, volume.Name))
-	} else {
-		density := value.Percent(volume.Lowest)
-		if volume.Lowest.Cmp(volume.Highest) != 0 {
-			density += " to " + value.Percent(volume.Highest)
-		}
-		lines = append(lines, fmt.Sprintf("%d cells, density %s: at most %d active at once", volume.Size, density, volume.MostActive()))
-	}
-
-	room := height - len(lines) - 3 // a legend and two lines of notes are kept for how to read the cells
+// picture draws a volume or space, and a cell set's cells in it, in at most
+// width columns and height rows: a title, a line saying what is shown, the
+// grid, a legend, and notes on how to read it. A three-dimensional space is
+// drawn one layer at a time; layer counts from 1.
+func picture(name string, holder value.Holder, cells *value.CellSet, width, height int, chosen look, layer int) []string {
+	lines := []string{pictureTitleStyle.Render(name), describeHolder(holder, cells)}
+	room := height - len(lines) - 3 // a legend and two lines of notes are kept for how to read the grid
 	if room < 1 || width < 8 {
 		return lines
 	}
-	layout := layOut(volume, width, room, chosen, layer)
-	drawn, legend, notes := layout.draw(name, cells)
+	var drawn []string
+	var legend string
+	var notes []string
+	switch holder := holder.(type) {
+	case *value.Volume:
+		layout := lineLayout(holder.Size, width, room, chosen, "a line of cells with no shape")
+		drawn, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil)
+		notes = layout.notes
+	case *value.Space:
+		if holder.Capacity == 1 {
+			layout := spaceLayout(holder, width, room, chosen, layer, true)
+			drawn, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil)
+			notes = layout.notes
+		} else {
+			layout := spaceLayout(holder, width, room, chosen, layer, false)
+			var crowded int
+			drawn, legend, crowded = layout.drawValues(holder, cells)
+			notes = layout.notes
+			if crowded > 0 {
+				notes = append([]string{counted(crowded, "point holds", "points hold") +
+					" more values than its density lets be active at once"}, notes...)
+			}
+		}
+	}
+	notes = append(notes, "z to "+map[look]string{pixelLook: "enlarge", dotLook: "shrink"}[chosen])
 	lines = append(append(lines, drawn...), legend)
 	return append(lines, wrapNotes(notes, width, 2)...)
+}
+
+// describeHolder says, in a line, what a picture shows.
+func describeHolder(holder value.Holder, cells *value.CellSet) string {
+	if cells != nil {
+		described := fmt.Sprintf("%d of %d cells of %s", cells.Count(), holder.CellCount(), holder.HolderName())
+		if space, isSpace := holder.(*value.Space); isSpace && space.Capacity > 1 {
+			points := 0
+			for point := 1; point <= space.Points(); point++ {
+				for position := 1; position <= space.Capacity; position++ {
+					if cells.Has(space.Cell(point, position)) {
+						points++
+						break
+					}
+				}
+			}
+			described += ", at " + counted(points, "point", "points")
+		}
+		return described
+	}
+	switch holder := holder.(type) {
+	case *value.Volume:
+		density := value.Percent(holder.Lowest)
+		if holder.Lowest.Cmp(holder.Highest) != 0 {
+			density += " to " + value.Percent(holder.Highest)
+		}
+		return fmt.Sprintf("%d cells, density %s: at most %d active at once", holder.Size, density, holder.MostActive())
+	case *value.Space:
+		holds := fmt.Sprintf("%d cells each", holder.Capacity)
+		if holder.Capacity == 1 {
+			holds = "1 cell each"
+		}
+		if holder.Palette != nil {
+			holds += ", from its palette"
+		}
+		return fmt.Sprintf("%s points, %s, density %s per point", value.ShowShape(holder.Shape), holds, holder.DensityText())
+	}
+	return ""
+}
+
+// counted gives a count with the word for one or for many: "1 point".
+func counted(count int, one, many string) string {
+	if count == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", count, many)
 }
 
 // wrapNotes joins notes with dots into lines no wider than width, at most
@@ -123,60 +192,44 @@ func wrapNotes(notes []string, width, lines int) []string {
 	return wrapped
 }
 
-// grid is how a volume's cells are laid out to be drawn: rows of cells, of
-// which as many as fit are shown.
+// grid is how units are laid out to be drawn: the cells of a volume, or the
+// points of a space. Units count from 1; as many rows as fit are shown.
 type grid struct {
-	volume       *value.Volume
-	columns      int // cells along each row
+	columns      int // units along each row
 	rows         int // rows in the grid
-	offset       int // cells before the grid's first: a layer of a 3D volume starts further in
-	cells        int // cells in the grid
+	offset       int // units before the grid's first: a layer of a 3D space starts further in
+	units        int // units in the grid
 	shownColumns int
 	shownRows    int
 	look         look
 	gutter       int               // the width of the row labels and a space
 	rowLabel     func(row int) int // the number beside a row, counted from 0
-	notes        []string          // how the cells are laid out
+	notes        []string          // how the units are laid out
 }
 
-// layOut picks how to draw a volume in width columns and lines lines of text.
-func layOut(volume *value.Volume, width, lines int, chosen look, layer int) grid {
+// unit gives the unit at a row and column of the grid, both counted from 0,
+// and whether there is one there.
+func (layout grid) unit(row, column int) (int, bool) {
+	inGrid := row*layout.columns + column
+	return layout.offset + inGrid + 1, column < layout.columns && row < layout.rows && inGrid < layout.units
+}
+
+// lineLayout folds a line of units into rows of a round length, as close to
+// square as fits. It is for what has no shape.
+func lineLayout(units, width, lines int, chosen look, what string) grid {
 	cellWidth, rowsPerLine := 1, 2
 	if chosen == dotLook {
 		cellWidth, rowsPerLine = 2, 1
 	}
-	shape := volume.Shape
-	if len(shape) == 2 || len(shape) == 3 {
-		// A shape is drawn as it is: across along the rows, down the side,
-		// and deep one layer at a time.
-		across, down := shape[0], shape[1]
-		layout := grid{volume: volume, columns: across, rows: down, cells: across * down, look: chosen,
-			gutter: len(fmt.Sprint(down)) + 1, rowLabel: func(row int) int { return row + 1 }}
-		layout.notes = append(layout.notes, fmt.Sprintf("%d across, %d down", across, down))
-		if len(shape) == 3 {
-			layer = max(1, min(layer, shape[2]))
-			layout.offset = (layer - 1) * across * down
-			layout.notes = append(layout.notes, fmt.Sprintf("layer %d of %d deep: [ and ] change layer", layer, shape[2]))
-		}
-		layout.shownColumns = min(across, (width-layout.gutter)/cellWidth)
-		layout.shownRows = min(down, lines*rowsPerLine)
-		if layout.shownColumns < across || layout.shownRows < down {
-			layout.notes = append(layout.notes, fmt.Sprintf("%d by %d of it fit here", layout.shownColumns, layout.shownRows))
-		}
-		return layout
-	}
-
-	// A line of cells is folded into rows of a round length, as close to
-	// square as fits.
-	gutter := len(fmt.Sprint(volume.Size)) + 1
+	gutter := len(fmt.Sprint(units)) + 1
 	room := width - gutter
-	target := math.Sqrt(float64(volume.Size))
+	target := math.Sqrt(float64(units))
 	columns := 0
-	for _, candidate := range append(append([]int(nil), niceColumns...), volume.Size) {
-		if candidate > volume.Size || candidate*cellWidth > room {
+	for _, candidate := range append(append([]int(nil), niceColumns...), units) {
+		if candidate > units || candidate*cellWidth > room {
 			continue
 		}
-		if rows := (volume.Size + candidate - 1) / candidate; (rows+rowsPerLine-1)/rowsPerLine > lines {
+		if rows := (units + candidate - 1) / candidate; (rows+rowsPerLine-1)/rowsPerLine > lines {
 			continue
 		}
 		if columns == 0 || math.Abs(float64(candidate)-target) < math.Abs(float64(columns)-target) {
@@ -184,59 +237,84 @@ func layOut(volume *value.Volume, width, lines int, chosen look, layer int) grid
 		}
 	}
 	if columns == 0 {
-		// Too many cells for the room: as wide as fits, and as much as fits.
+		// Too many for the room: as wide as fits, and as much as fits.
 		columns = 1
 		for _, candidate := range niceColumns {
-			if candidate*cellWidth <= room && candidate <= volume.Size {
+			if candidate*cellWidth <= room && candidate <= units {
 				columns = candidate
 			}
 		}
 	}
-	rows := (volume.Size + columns - 1) / columns
-	layout := grid{volume: volume, columns: columns, rows: rows, cells: volume.Size, look: chosen, gutter: gutter,
+	rows := (units + columns - 1) / columns
+	layout := grid{columns: columns, rows: rows, units: units, look: chosen, gutter: gutter,
 		shownColumns: columns, shownRows: min(rows, lines*rowsPerLine),
 		rowLabel: func(row int) int { return row*columns + 1 }}
-	switch {
-	case len(shape) == 1:
-		layout.notes = append(layout.notes, fmt.Sprintf("a line of %d places, %d to a row", volume.Size, columns))
-	case len(shape) > 3:
-		layout.notes = append(layout.notes, fmt.Sprintf("%d dimensions can't be drawn yet: shown as a line, %d to a row",
-			len(shape), columns))
-	default:
-		layout.notes = append(layout.notes, fmt.Sprintf("a line of cells with no shape, %d to a row", columns))
-	}
+	layout.notes = append(layout.notes, fmt.Sprintf("%s, %d to a row", what, columns))
 	if layout.shownRows < rows {
-		layout.notes = append(layout.notes, fmt.Sprintf("cells 1–%d of %d fit here", layout.shownRows*columns, volume.Size))
+		layout.notes = append(layout.notes, fmt.Sprintf("1–%d of %d fit here", layout.shownRows*columns, units))
 	}
 	return layout
 }
 
-// index gives the index of the cell at a row and column of the grid, both
-// counted from 0, and whether there is one there.
-func (layout grid) index(row, column int) (int, bool) {
-	inGrid := row*layout.columns + column
-	return layout.offset + inGrid + 1, column < layout.columns && inGrid < layout.cells
+// spaceLayout lays out a space's points at its shape. As pixels, two rows of
+// points share a line when each point is one cell; a point holding several
+// values takes a whole character.
+func spaceLayout(space *value.Space, width, lines int, chosen look, layer int, pixels bool) grid {
+	cellWidth, rowsPerLine := 1, 1
+	if chosen == dotLook {
+		cellWidth = 2
+	} else if pixels {
+		rowsPerLine = 2
+	}
+	shape := space.Shape
+	if len(shape) > 3 {
+		layout := lineLayout(space.Points(), width, lines, chosen,
+			fmt.Sprintf("%d dimensions can't be drawn yet: a line of points", len(shape)))
+		if !pixels {
+			layout.shownRows = min(layout.rows, lines)
+		}
+		return layout
+	}
+	across, down := shape[0], 1
+	if len(shape) > 1 {
+		down = shape[1]
+	}
+	layout := grid{columns: across, rows: down, units: across * down, look: chosen,
+		gutter: len(fmt.Sprint(down)) + 1, rowLabel: func(row int) int { return row + 1 }}
+	if len(shape) == 1 {
+		layout.notes = append(layout.notes, fmt.Sprintf("a line of %d points", across))
+	} else {
+		layout.notes = append(layout.notes, fmt.Sprintf("%d across, %d down", across, down))
+	}
+	if len(shape) == 3 {
+		layer = max(1, min(layer, shape[2]))
+		layout.offset = (layer - 1) * across * down
+		layout.notes = append(layout.notes, fmt.Sprintf("layer %d of %d deep: [ and ] change layer", layer, shape[2]))
+	}
+	layout.shownColumns = min(across, (width-layout.gutter)/cellWidth)
+	layout.shownRows = min(down, lines*rowsPerLine)
+	if layout.shownColumns < across || layout.shownRows < down {
+		layout.notes = append(layout.notes, fmt.Sprintf("%d by %d of it fit here", layout.shownColumns, layout.shownRows))
+	}
+	return layout
 }
 
-// draw draws the cells, and says how to read what it drew: a legend, and
-// notes on how the cells are laid out.
-func (layout grid) draw(name string, cells *value.CellSet) ([]string, string, []string) {
-	has := func(index int) bool { return cells != nil && cells.Has(index) }
-	label := func(row int) string {
-		return pictureNoteStyle.Render(fmt.Sprintf("%*d ", layout.gutter-1, layout.rowLabel(row)))
-	}
+func (layout grid) label(row int) string {
+	return pictureNoteStyle.Render(fmt.Sprintf("%*d ", layout.gutter-1, layout.rowLabel(row)))
+}
 
-	var lines []string
-	var legend string
+// drawMarks draws units that are in a set or not: pixels, or dots.
+func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool) ([]string, string) {
 	if layout.look == dotLook {
+		var lines []string
 		for row := 0; row < layout.shownRows; row++ {
 			var line strings.Builder
-			line.WriteString(label(row))
+			line.WriteString(layout.label(row))
 			for column := 0; column < layout.shownColumns; column++ {
-				index, exists := layout.index(row, column)
+				unit, exists := layout.unit(row, column)
 				switch {
 				case !exists:
-				case has(index):
+				case has(unit):
 					line.WriteString(inSetStyle.Render(cellInSet) + " ")
 				default:
 					line.WriteString(outSetStyle.Render(cellOutSet) + " ")
@@ -244,27 +322,23 @@ func (layout grid) draw(name string, cells *value.CellSet) ([]string, string, []
 			}
 			lines = append(lines, line.String())
 		}
-		legend = outSetStyle.Render(cellOutSet) + pictureNoteStyle.Render(" a cell")
-		if cells != nil {
+		legend := outSetStyle.Render(cellOutSet) + pictureNoteStyle.Render(" a cell")
+		if marking {
 			legend = inSetStyle.Render(cellInSet) + pictureNoteStyle.Render(" in "+name+"  ") + legend
 		}
-	} else {
-		lines = layout.pixels(has, label)
-		legend = layout.pixelLegend(name, cells)
+		return lines, legend
 	}
-
-	notes := append(append([]string(nil), layout.notes...), "z to "+map[look]string{pixelLook: "enlarge", dotLook: "shrink"}[layout.look])
-	return lines, legend, notes
+	return layout.pixels(has), pixelLegend(name, marking)
 }
 
-// pixels draws two rows of cells to each line of text: the upper half of each
-// character is a cell of the upper row, and the lower half the cell below it.
-// With colour, the colour of each half says whether its cell is in; without,
+// pixels draws two rows of units to each line of text: the upper half of each
+// character is a unit of the upper row, and the lower half the unit below it.
+// With colour, the colour of each half says whether its unit is in; without,
 // the shape of the character does.
-func (layout grid) pixels(has func(int) bool, label func(int) string) []string {
+func (layout grid) pixels(has func(int) bool) []string {
 	plain := lipgloss.ColorProfile() == termenv.Ascii
-	colour := func(index int) lipgloss.Color {
-		if has(index) {
+	colour := func(unit int) lipgloss.Color {
+		if has(unit) {
 			return inSetColour
 		}
 		return outSetColour
@@ -272,13 +346,13 @@ func (layout grid) pixels(has func(int) bool, label func(int) string) []string {
 	var lines []string
 	for row := 0; row < layout.shownRows; row += 2 {
 		var line strings.Builder
-		line.WriteString(label(row))
+		line.WriteString(layout.label(row))
 		for column := 0; column < layout.shownColumns; column++ {
-			upper, upperExists := layout.index(row, column)
+			upper, upperExists := layout.unit(row, column)
 			if !upperExists {
 				break
 			}
-			lower, lowerExists := layout.index(row+1, column)
+			lower, lowerExists := layout.unit(row+1, column)
 			lowerExists = lowerExists && row+1 < layout.shownRows
 			if plain {
 				line.WriteString(map[[2]bool]string{
@@ -297,16 +371,82 @@ func (layout grid) pixels(has func(int) bool, label func(int) string) []string {
 	return lines
 }
 
-func (layout grid) pixelLegend(name string, cells *value.CellSet) string {
+func pixelLegend(name string, marking bool) string {
 	if lipgloss.ColorProfile() == termenv.Ascii {
-		if cells == nil {
-			return pictureNoteStyle.Render("two cells to a character, one above the other")
+		if !marking {
+			return pictureNoteStyle.Render("two to a character, one above the other")
 		}
-		return pictureNoteStyle.Render("in " + name + ": ▀ upper cell, ▄ lower, █ both")
+		return pictureNoteStyle.Render("in " + name + ": ▀ upper, ▄ lower, █ both")
 	}
 	legend := outSetStyle.Render("■") + pictureNoteStyle.Render(" a cell")
-	if cells != nil {
+	if marking {
 		legend = inSetStyle.Render("■") + pictureNoteStyle.Render(" in "+name+"  ") + legend
 	}
 	return legend
+}
+
+// drawValues draws a space whose points hold several values: a character to a
+// point, for the value the cell set holds there. A point with none is empty;
+// a point with several is marked, never shown as one of them. It also gives
+// how many points hold more values than the density lets be active at once.
+func (layout grid) drawValues(space *value.Space, cells *value.CellSet) ([]string, string, int) {
+	glyph := func(position int) string {
+		if space.Palette != nil {
+			return space.Palette.Entry(position)
+		}
+		if position <= len(defaultGlyphs) {
+			return defaultGlyphs[position-1 : position]
+		}
+		return "+"
+	}
+	held := func(point int) []int {
+		if cells == nil {
+			return nil
+		}
+		var positions []int
+		for position := 1; position <= space.Capacity; position++ {
+			if cells.Has(space.Cell(point, position)) {
+				positions = append(positions, position)
+			}
+		}
+		return positions
+	}
+	crowded := 0
+	if cells != nil {
+		for point := 1; point <= space.Points(); point++ {
+			if len(held(point)) > space.Highest {
+				crowded++
+			}
+		}
+	}
+
+	var lines []string
+	for row := 0; row < layout.shownRows; row++ {
+		var line strings.Builder
+		line.WriteString(layout.label(row))
+		for column := 0; column < layout.shownColumns; column++ {
+			point, exists := layout.unit(row, column)
+			if !exists {
+				break
+			}
+			switch positions := held(point); len(positions) {
+			case 0:
+				line.WriteString(outSetStyle.Render(emptyPoint))
+			case 1:
+				line.WriteString(inSetStyle.Render(glyph(positions[0])))
+			default:
+				line.WriteString(severalStyle.Render(severalValues))
+			}
+			if layout.look == dotLook {
+				line.WriteString(" ")
+			}
+		}
+		lines = append(lines, line.String())
+	}
+	legend := outSetStyle.Render(emptyPoint) + pictureNoteStyle.Render(" empty  ") +
+		severalStyle.Render(severalValues) + pictureNoteStyle.Render(" several values")
+	if space.Palette == nil {
+		legend = pictureNoteStyle.Render(fmt.Sprintf("values by position, 1 to %d  ", space.Capacity)) + legend
+	}
+	return lines, legend, crowded
 }

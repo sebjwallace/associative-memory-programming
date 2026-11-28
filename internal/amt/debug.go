@@ -235,9 +235,9 @@ func (editor *Editor) panelLines(rows int) []string {
 	listRows := rows
 	var drawing []string
 	if selected.shown != nil {
-		if volume, cells := pictured(selected.shown.Value); volume != nil {
+		if holder, cells := pictured(selected.shown.Value); holder != nil {
 			listRows = max(3, min(len(entries), rows/3))
-			drawing = picture(selected.name, volume, cells, width-1, rows-listRows-1, editor.pictureLook, editor.layer)
+			drawing = picture(selected.name, holder, cells, width-1, rows-listRows-1, editor.pictureLook, editor.layer)
 		}
 	}
 
@@ -314,27 +314,28 @@ func (editor *Editor) debugMessage() string {
 	return ""
 }
 
-// drawnVolume is the volume of the value drawn now, if one is.
-func (editor *Editor) drawnVolume() *value.Volume {
+// drawnSpace is the space of the value drawn now, if a space is drawn.
+func (editor *Editor) drawnSpace() *value.Space {
+	var shown value.Value
 	switch {
 	case editor.debug != nil:
 		if selected := editor.panelEntries()[editor.debug.selected]; selected.shown != nil {
-			volume, _ := pictured(selected.shown.Value)
-			return volume
+			shown = selected.shown.Value
 		}
 	case editor.output != nil:
-		volume, _ := pictured(editor.output.lines[editor.output.selected].shown)
-		return volume
+		shown = editor.output.lines[editor.output.selected].shown
 	}
-	return nil
+	holder, _ := pictured(shown)
+	space, _ := holder.(*value.Space)
+	return space
 }
 
-// changeLayer moves the layer drawn of a three-dimensional volume: [ to the
-// one before, ] to the one after.
+// changeLayer moves the layer drawn of a three-dimensional space: [ to the one
+// before, ] to the one after.
 func (editor *Editor) changeLayer(key string) {
-	volume := editor.drawnVolume()
-	if volume == nil || len(volume.Shape) != 3 {
-		editor.message = "[ and ] move through the layers of a volume with three dimensions"
+	space := editor.drawnSpace()
+	if space == nil || len(space.Shape) != 3 {
+		editor.message = "[ and ] move through the layers of a space with three dimensions"
 		return
 	}
 	if key == "[" {
@@ -342,5 +343,5 @@ func (editor *Editor) changeLayer(key string) {
 	} else {
 		editor.layer++
 	}
-	editor.layer = max(1, min(editor.layer, volume.Shape[2]))
+	editor.layer = max(1, min(editor.layer, space.Shape[2]))
 }

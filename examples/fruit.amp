@@ -111,25 +111,48 @@ let lemon_name: CellSet[fruit_names] = fruit_names{797, 798, 799, 800}
 let both_names: CellSet[fruit_names] = apple_name + lemon_name
 
 // ── Space ────────────────────────────────────────────────────────────────────
-// A volume can have a shape instead of a size: places along each dimension,
-// one cell to a place, counted from 1. Its cells can then be found by where
-// they are. A shape is geometry and nothing more (chapter 13).
+// Spatial memory is a type of its own: a Space has points laid out in a shape,
+// each holding the same number of cells (its capacity), and a density per
+// point: how many of a point's cells may be active at once (chapter 13).
 
-let table: Volume = Volume(shape: [16, 8], density: 2% to 10%)
+// A table of points, each one cell: a point is on or off.
+let table: Space = Space(shape: [16, 8], capacity: 1, density: 0 to 1)
 
 let apple_drawn: CellSet[table] = table.at(4, 3) + table.at(5, 3) + table.at(4, 4) + table.at(5, 4)
 let stalk: CellSet[table] = table.at(5, 2)
 let lemon_drawn: CellSet[table] = table.at(11, 5) + table.at(12, 5) + table.at(13, 5) + table.at(12, 6)
 let on_the_table: CellSet[table] = apple_drawn + stalk + lemon_drawn
 
-fn corner_of(space: Volume) -> CellSet[space] {
+fn corner_of(space: Space) -> CellSet[space] {
    return space.at(1, 1)
 }
 
 let table_corner: CellSet[table] = corner_of(table)
 
+// A page: each point holds a cell for every letter, and a palette says which
+// is which. At most one letter is active at a point, and none at rest.
+const letters: Palette = Palette("abcdefghijklmnopqrstuvwxyz ")
+let page: Space = Space(shape: [16, 3], palette: letters, density: 0 to 1)
+
+// page.at gives the cells at a point, page.of the cell for a letter at every
+// point, and & puts them together: one letter at one point.
+let word_apple: CellSet[page] = page.at(1, 1) & page.of("a") + page.at(2, 1) & page.of("p") +
+   page.at(3, 1) & page.of("p") + page.at(4, 1) & page.of("l") + page.at(5, 1) & page.of("e")
+let word_red: CellSet[page] = page.at(3, 2) & page.of("r") + page.at(4, 2) & page.of("e") + page.at(5, 2) & page.of("d")
+let written: CellSet[page] = word_apple + word_red
+let every_p: CellSet[page] = page.of("p")                  // a "p" at every point
+let crowded: CellSet[page] = written + page.at(1, 1) & page.of("b")   // two letters at one point: drawn as ◆
+
+// A board for a cellular automaton: every point holds exactly one of two
+// values, dead or alive, so its density is exactly 1.
+const life_states: Palette = Palette("-#")
+let life: Space = Space(shape: [8, 6], palette: life_states, density: 1)
+
+let glider_points: CellSet[life] = life.at(2, 1) + life.at(3, 2) + life.at(1, 3) + life.at(2, 3) + life.at(3, 3)
+let glider: CellSet[life] = life.of("#") & glider_points + (life.of("-") - glider_points)
+
 // Three dimensions are drawn one layer at a time: [ and ] move between them.
-let bowl: Volume = Volume(shape: [6, 6, 3], density: 2% to 10%)
+let bowl: Space = Space(shape: [6, 6, 3], capacity: 1, density: 0 to 1)
 let bowl_bottom: CellSet[bowl] = bowl.at(3, 3, 1) + bowl.at(4, 3, 1) + bowl.at(3, 4, 1) + bowl.at(4, 4, 1)
 let cherry_in_bowl: CellSet[bowl] = bowl.at(3, 3, 2)
 let bowl_filled: CellSet[bowl] = bowl_bottom + cherry_in_bowl
