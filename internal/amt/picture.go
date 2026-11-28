@@ -51,11 +51,12 @@ const (
 const defaultGlyphs = "123456789abcdefghijklmnopqrstuvwxyz"
 
 var (
-	// The terminal's own colours, so pictures follow its theme: the cells of
-	// the set in bright blue, every other cell in black (in most dark themes a
-	// little lighter than the background, so a grid's outline still shows).
-	inSetColour  = lipgloss.Color("12") // the cells of the set
-	outSetColour = lipgloss.Color("0")  // the other cells
+	// The cells of the set in a light sky blue (256-colour 117; a terminal of
+	// 16 colours shows its nearest), every other cell in the terminal's own
+	// black (in most dark themes a little lighter than the background, so a
+	// grid's outline still shows).
+	inSetColour  = lipgloss.Color("117") // the cells of the set
+	outSetColour = lipgloss.Color("0")   // the other cells
 
 	pictureTitleStyle = lipgloss.NewStyle().Bold(true)
 	pictureNoteStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
