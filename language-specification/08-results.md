@@ -29,6 +29,18 @@ or nothing), so only they return a result. Everything else returns plain values.
 
 Others (stepping along transitions, letting activity settle) are expected and not yet specified.
 
+**As built (the smallest engine that keeps heat honest, at the level of assemblies).** A cue is a cell set, and an
+assembly's **support** is a count: how many of the cue's cells it accounts for (the system contract's CAP-2 and CON-6).
+
+- `complete` runs contests. The rivals are the assemblies that claim the same cue cells. The best supported wins and
+  completes; fixed structure always wins over structure that isn't (chapter 7.4); one more cell is enough. Where the
+  best are equal, none is taken: the tie is held, and the cells they claim are **contested**. An assembly that is part
+  of the others in a tie (what they share) settles at that more general level, as in the example below. Each contest
+  settles cue cells, and the next is over what is left. Cue cells no assembly accounts for are **unexplained**.
+- Assemblies written with the same cells say the same thing, and count as one answer.
+- `touch` gives every assembly the cue reaches, ranked by how much of each it covers. Nothing competes.
+- Asking only reads: the volume's structure is exactly as it was, and the result says which version answered.
+
 ## 8.3 What a result holds
 
 **In progress.** The proposal:
@@ -45,7 +57,7 @@ Others (stepping along transitions, letting activity settle) are expected and no
 let words: Encoder = Encoder(split: "word", cells: 1, labels: "apple red sweet cherry sour lemon yellow")
 let fruit: Volume = Volume(size: 64, density: 2% to 10%)
 
-let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed
+let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet">
 let cherry: Assembly[fruit] = write fruit using words <"cherry", "red", "sour">
 
 let apple_completion: Result[fruit] = complete(fruit, fruit{words{"apple"}})
@@ -83,10 +95,32 @@ In plain words: "it is one of the red things, but I can't tell which." A flat li
 result design is expected to report what settled at the general level and what is still open at the specific level.
 How a program then picks the best-supported candidate (written `reading.best` in chapter 7) depends on this design.
 
+*Note.* In this example neither apple nor cherry is fixed. An earlier version marked apple `fixed`, but fixed structure
+always wins where it applies (chapter 7.4), so apple would have completed rather than tied.
+
+**As built.** A result has these fields:
+
+| Field | Type | Holds |
+|---|---|---|
+| `.cells` | `CellSet[V]` | every cell of what completed (for touch, of what was reached) |
+| `.candidates` | `List[Assembly[V]]` | what completed, in the order it settled; for touch, everything reached, ranked |
+| `.ties` | `List[Assembly[V]]` | every rival held open in a tie |
+| `.settled` | `Bool` | whether something completed and nothing was held open |
+| `.heat` | `Heat[V]` | the heat left over (chapter 9) |
+| `.cue` | `CellSet[V]` | what was asked |
+| `.version` | `Int` | the version of the volume's structure that answered |
+
+A result shows itself in a line: `settled red_things (1 given, 0 recalled); tied: apple | cherry (1 cell each); heat:
+contested at fruit{2}`. Not built yet: `.best`, groups of ties as separate values, and `match` (8.5).
+
 ## 8.4 Results cannot be ignored
 
 **Stable.** A result must be used: stored, returned, passed on or examined. Discarding one silently is an error. When a
 function builds its answer from several results, their heat and ties carry through into what it returns.
+
+**As built:** a result kept in a `let` inside a function and never used again is an error. At the top of a file, a
+result stored in a `let` is kept with the program's values, where the tools show it, so storing it counts as using it.
+Carrying heat and ties through what a function builds from several results is not checked yet.
 
 ## 8.5 Acting on the shape of a result
 

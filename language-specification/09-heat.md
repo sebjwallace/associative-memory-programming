@@ -32,6 +32,12 @@ implicitly; a heat value gives its cells as a `CellSet[V]` when cell set operato
 - heat has kinds: **unexplained** (nothing accounts for a cell) and **contested** (rivals that tie claim it), and
   possibly **missing** (a gap).
 
+**As built.** Heat comes from asking (chapter 8), with two kinds: **unexplained** (cue cells nothing accounts for) and
+**contested** (cue cells rivals claimed equally, held in a tie). Each hot cell holds one unit of heat, so heat is a
+count. A heat value has `.cells`, `.unexplained` and `.contested` (each a `CellSet[V]`), `.total` (an `Int`),
+`.proportion` (a `Ratio` of the volume's cells) and `.at(cells)`, the heat in some cells, as an `Int`. Not built yet:
+missing heat, heat counts above one, `fruit.heat` (which needs volumes that run), and every heat dynamic (9.4).
+
 ```
 let fruit_heat: Heat[fruit] = fruit.heat                  // read from the volume (chapter 5)
 let mixed_heat: Heat[fruit] = complete(fruit, fruit{words{"apple"}, words{"banana"}}).heat

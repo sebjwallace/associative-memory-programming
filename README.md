@@ -159,7 +159,7 @@ A first program, `fruit.amp`:
 let words: Encoder = Encoder(split: "word", cells: 1, labels: "apple red sweet cherry sour")
 let fruit: Volume = Volume(size: 64, density: 2% to 10%)
 
-let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed
+let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet">
 let cherry: Assembly[fruit] = write fruit using words <"cherry", "red", "sour">
 
 let apple_completion: Result[fruit] = complete(fruit, fruit{words{"apple"}})

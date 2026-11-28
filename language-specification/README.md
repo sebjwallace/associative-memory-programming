@@ -33,8 +33,8 @@ may change its spelling without the construct changing its meaning.
 | 5 | [Volumes, cells and cell sets](05-volumes-cells-and-cell-sets.md) | Stable, operators in progress |
 | 6 | [Encoders and encodings](06-encoders-and-encodings.md) | Stable; declared labels and laying into spaces in progress |
 | 7 | [Structure: assemblies, writing and learning](07-structure.md) | Mostly stable; assemblies and writing built |
-| 8 | [Asking the substrate: results](08-results.md) | In progress |
-| 9 | [Heat](09-heat.md) | Mostly stable |
+| 8 | [Asking the substrate: results](08-results.md) | In progress; complete, touch and results built as proposed |
+| 9 | [Heat](09-heat.md) | Mostly stable; unexplained and contested heat built |
 | 10 | [Functions and effects](10-functions-and-effects.md) | Mostly stable |
 | 11 | [Tests](11-tests.md) | In progress |
 | 12 | [Errors](12-errors.md) | Stable |
