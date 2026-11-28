@@ -325,7 +325,7 @@ appear. When new knowledge outcompetes old, a test breaks, and that is where the
 ```
 test "3+4 completes to 7" {
    let completion: Result[digits] = complete_sum(digits, "3+4=")
-   expect completion.candidates contains digits{symbols{"7"}}
+   expect digits{symbols{"7"}} in completion.cells
 }
 ```
 

@@ -36,7 +36,7 @@ may change its spelling without the construct changing its meaning.
 | 8 | [Asking the substrate: results](08-results.md) | In progress; complete, touch and results built as proposed |
 | 9 | [Heat](09-heat.md) | Mostly stable; unexplained and contested heat built |
 | 10 | [Functions and effects](10-functions-and-effects.md) | Mostly stable |
-| 11 | [Tests](11-tests.md) | In progress |
+| 11 | [Tests](11-tests.md) | In progress; tests and expect built as proposed |
 | 12 | [Errors](12-errors.md) | Stable |
 | 13 | [Space](13-space.md) | In progress; spaces, capacity, density and palettes decided |
 | 14 | [Open questions](14-open-questions.md) | In progress |

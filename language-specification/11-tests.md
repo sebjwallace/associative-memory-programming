@@ -30,6 +30,23 @@ test "a known fruit is cool" {
 }
 ```
 
+**As built:**
+
+- A test is written at the top of a file: `test "name" { ... }`, with a name of its own. Its body holds `let`s and
+  `expect`s in any order, and at least one `expect`: a test that expects nothing checks nothing.
+- `expect` takes a `Bool`. When it doesn't hold, the test fails and says what was found: for a comparison (`==`, `!=`,
+  `<`, `<=`, `>`, `>=`, `in`), what each side was; otherwise, that it was false. Every `expect` in a test is checked, so
+  one failure doesn't hide another.
+- **A test runs where it is written.** It sees what is declared above it, on the program as it stands at that point,
+  so a test placed before structure is written checks the substrate before it. Running a test changes nothing the
+  rest of the program sees.
+- **A test only reads the program's volumes.** It examines the program and never changes it: writing into one of the
+  program's volumes, or passing one to a parameter marked `mut`, is refused. A test may write into a volume it makes
+  itself.
+- A result kept in a test and never used is an error, as in a function (chapter 8.4).
+- Running a program does not run its tests; they run when asked for (`:test` in AMT, `amx test`). A test that a problem
+  stops says so; tests after a point where the program stopped are reported as not run.
+
 ## 11.4 Tests for learning procedures
 
 **In progress.** Some hard-wiring can only be caught by running a procedure (chapter 7). The proposal is that the test
