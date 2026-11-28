@@ -36,6 +36,7 @@ var (
 		insertMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("2")).Foreground(lipgloss.Color("0")),
 		commandMode: lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0")),
 		searchMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0")),
+		debugMode:   lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("1")).Foreground(lipgloss.Color("15")),
 		outputMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("5")).Foreground(lipgloss.Color("15")),
 	}
 	problemStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
@@ -104,8 +105,36 @@ func (editor *Editor) lineLooks() [][]cellLook {
 	return looks
 }
 
+// gutterWidth is the width of the line numbers, the mark beside them (the
+// line being debugged, or a breakpoint) and a space.
 func (editor *Editor) gutterWidth() int {
 	return len(fmt.Sprint(len(editor.contents.lines))) + 2
+}
+
+// textWidth is how wide the text is drawn: the whole screen, or what the side
+// panel leaves while debugging.
+func (editor *Editor) textWidth() int {
+	if editor.debug == nil {
+		return editor.width
+	}
+	return max(10, editor.width-editor.panelWidth()-1)
+}
+
+// gutter draws a line's number and its mark.
+func (editor *Editor) gutter(line int) string {
+	digits := editor.gutterWidth() - 2
+	number := gutterStyle.Render(fmt.Sprintf("%*d", digits, line+1))
+	debugging := editor.debug != nil && editor.point().Line == line+1
+	breakpoint := editor.breakpoints[line+1]
+	switch {
+	case debugging && breakpoint:
+		return debugLineStyle.Render(fmt.Sprintf("%*d", digits, line+1)) + breakpointStyle.Render("▶") + " "
+	case debugging:
+		return debugLineStyle.Render(fmt.Sprintf("%*d▶", digits, line+1)) + " "
+	case breakpoint:
+		return number + breakpointStyle.Render("●") + " "
+	}
+	return number + "  "
 }
 
 // View draws the editor.
@@ -116,15 +145,23 @@ func (editor *Editor) View() string {
 	var rows []string
 	looks := editor.lineLooks()
 	gutter := editor.gutterWidth()
-	columns := max(1, editor.width-gutter)
+	width := editor.textWidth()
+	columns := max(1, width-gutter)
+	var panel []string
+	if editor.debug != nil {
+		panel = editor.panelLines(editor.textRows())
+	}
 	for screenRow := 0; screenRow < editor.textRows(); screenRow++ {
 		line := editor.topLine + screenRow
-		if line >= len(editor.contents.lines) {
-			rows = append(rows, gutterStyle.Render(fmt.Sprintf("%*s ", gutter-1, "~")))
-			continue
+		row := gutterStyle.Render(fmt.Sprintf("%*s ", gutter-1, "~"))
+		if line < len(editor.contents.lines) {
+			row = editor.gutter(line) + editor.renderLine(line, looks[line], columns)
 		}
-		number := gutterStyle.Render(fmt.Sprintf("%*d  ", gutter-2, line+1))
-		rows = append(rows, number+editor.renderLine(line, looks[line], columns))
+		if panel != nil {
+			row = truncate(row, width)
+			row += strings.Repeat(" ", max(0, width-lipgloss.Width(row))) + outputRuleStyle.Render("│") + panel[screenRow]
+		}
+		rows = append(rows, row)
 	}
 	rows = append(rows, editor.outputLines()...)
 	rows = append(rows, editor.statusLine(), editor.messageLine(), editor.hintLine())
@@ -195,6 +232,9 @@ func (editor *Editor) statusLine() string {
 	if editor.mode == outputMode {
 		right = fmt.Sprintf(" %s   output line %d of %d ", problems, editor.output.selected+1, len(editor.output.lines))
 	}
+	if editor.debug != nil {
+		right = fmt.Sprintf(" step %d of %d   line %d ", editor.debug.at+1, len(editor.debug.trace.Points), editor.point().Line)
+	}
 	if editor.pendingKey != "" {
 		right = " " + editor.pendingKey + "…" + right
 	}
@@ -213,6 +253,9 @@ func (editor *Editor) messageLine() string {
 	}
 	if editor.message != "" {
 		return truncate(editor.message, editor.width)
+	}
+	if editor.debug != nil {
+		return truncate(editor.debugMessage(), editor.width)
 	}
 	if problem, found := editor.problemToShow(); found {
 		return truncate(problemStyle.Render(fmt.Sprintf("line %d, col %d: %s",
@@ -237,11 +280,13 @@ func (editor *Editor) problemToShow() (source.Problem, bool) {
 
 var hints = map[mode][][2]string{
 	normalMode: {{"i", "insert"}, {"a", "append"}, {"o", "new line"}, {"x", "delete"}, {"dd", "delete line"},
-		{"u", "undo"}, {"/", "search"}, {"n", "next"}, {":", "command"}, {"hjkl", "move"}},
+		{"u", "undo"}, {"/", "search"}, {"n", "next"}, {"b", "breakpoint"}, {":", "command"}, {"hjkl", "move"}},
 	insertMode:  {{"esc", "normal mode"}, {"tab", "indent"}, {"", "type to write"}},
-	commandMode: {{"run", "run"}, {"close", "close output"}, {"w", "save"}, {"q", "quit"}, {"wq", "save and quit"}, {"q!", "quit without saving"}, {"esc", "cancel"}},
+	commandMode: {{"run", "run"}, {"debug", "step through"}, {"close", "close output"}, {"w", "save"}, {"q", "quit"}, {"wq", "save and quit"}, {"q!", "quit without saving"}, {"esc", "cancel"}},
 	searchMode:  {{"enter", "find"}, {"esc", "cancel"}, {"", "then n finds the next"}},
-	outputMode:  {{"jk", "move"}, {"g", "top"}, {"G", "bottom"}, {"tab", "back to text"}, {":", "command"}},
+	outputMode:  {{"jk", "move"}, {"g", "top"}, {"G", "bottom"}, {"z", "enlarge or shrink"}, {"tab", "back to text"}, {":", "command"}},
+	debugMode: {{"n", "next"}, {"s", "into"}, {"f", "out"}, {"N", "back"}, {"S", "back into"}, {"c", "to breakpoint"},
+		{"C", "back to one"}, {"b", "breakpoint"}, {"jk", "values"}, {"z", "enlarge"}, {"q", "stop"}},
 }
 
 func (editor *Editor) hintLine() string {

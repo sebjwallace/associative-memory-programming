@@ -98,9 +98,10 @@ func (editor *Editor) outputKey(key tea.KeyMsg) tea.Cmd {
 		output.selected = len(output.lines) - 1
 	case "tab", "esc", "ctrl+c":
 		editor.mode = normalMode
+	case "z":
+		editor.pictureLook = editor.pictureLook.other()
 	case ":":
-		editor.mode = commandMode
-		editor.input = nil
+		editor.openLine(commandMode)
 	}
 	output.selected = max(0, min(output.selected, len(output.lines)-1))
 	editor.scrollOutput()
@@ -124,8 +125,8 @@ func (editor *Editor) scrollOutput() {
 // up to half the screen. When there are volumes to draw it takes the half
 // whatever is selected, so the pane doesn't jump as you move through it.
 func (editor *Editor) outputRows() int {
-	if editor.output == nil {
-		return 0
+	if editor.output == nil || editor.mode == debugMode || editor.debug != nil {
+		return 0 // while debugging, the side panel shows the values instead
 	}
 	half := max(2, editor.height/2)
 	for _, line := range editor.output.lines {
@@ -167,7 +168,7 @@ func (editor *Editor) outputLines() []string {
 		listWidth = max(20, min(longest, editor.width/2))
 		selected := output.lines[output.selected]
 		volume, cells := pictured(selected.shown)
-		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room)
+		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room, editor.pictureLook)
 	}
 
 	for row := 0; row < room; row++ {

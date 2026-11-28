@@ -131,13 +131,24 @@ func Source(text string) (*Program, []source.Problem) {
 
 // Run runs a checked program, giving every name its value in order.
 func (program *Program) Run() ([]eval.Binding, *source.Problem) {
+	return eval.Run(program.bindings(), program.Functions)
+}
+
+// Trace runs a checked program and records every point of the run, for
+// stepping through it.
+func (program *Program) Trace() *eval.Trace {
+	trace, _, _ := eval.RunTraced(program.bindings(), program.Functions)
+	return trace
+}
+
+func (program *Program) bindings() []eval.Binding {
 	var declarations []eval.Binding
 	for _, declaration := range program.Declarations {
 		declarations = append(declarations, eval.Binding{
 			Declaration: declaration.Syntax, Type: declaration.Type, Value: declaration.Value,
 		})
 	}
-	return eval.Run(declarations, program.Functions)
+	return declarations
 }
 
 func (checker *checker) report(start, end source.Pos, format string, arguments ...any) {

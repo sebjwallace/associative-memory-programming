@@ -30,6 +30,7 @@ const (
 	commandMode
 	searchMode
 	outputMode // moving through the output pane
+	debugMode  // stepping through a run
 )
 
 func (current mode) String() string {
@@ -42,6 +43,8 @@ func (current mode) String() string {
 		return "SEARCH"
 	case outputMode:
 		return "OUTPUT"
+	case debugMode:
+		return "DEBUG"
 	}
 	return "NORMAL"
 }
@@ -81,12 +84,17 @@ type Editor struct {
 	program  *check.Program
 
 	output *runOutput // what the last :run showed, until :close
+
+	debug       *debugger    // the run being stepped through, while debugging
+	breakpoints map[int]bool // lines, counted from 1, where c stops while debugging
+	pictureLook look         // how volumes and cell sets are drawn: pixels or dots
+	lineReturn  mode         // the mode to return to from the command or search line
 }
 
 // Open loads a file for editing. A file that does not exist yet starts empty
 // and is created on the first save.
 func Open(path string) (*Editor, error) {
-	editor := &Editor{path: path}
+	editor := &Editor{path: path, breakpoints: map[int]bool{}}
 	data, readError := os.ReadFile(path)
 	switch {
 	case readError == nil:
@@ -171,6 +179,8 @@ func (editor *Editor) key(message tea.KeyMsg) tea.Cmd {
 		command = editor.lineKey(message)
 	case outputMode:
 		command = editor.outputKey(message)
+	case debugMode:
+		command = editor.debugKey(message)
 	}
 	editor.settleCursor()
 	return command
@@ -189,6 +199,7 @@ func (editor *Editor) normalKey(key tea.KeyMsg) tea.Cmd {
 		if pending == "d" && pressed == "d" {
 			editor.remember()
 			editor.contents.deleteLine(editor.line)
+			editor.linesRemoved(editor.line + 1)
 			editor.changed()
 		}
 		return nil
@@ -216,6 +227,7 @@ func (editor *Editor) normalKey(key tea.KeyMsg) tea.Cmd {
 		editor.startInsert()
 		indent := editor.contents.leadingSpace(editor.line)
 		editor.contents.insertLine(editor.line+1, indent)
+		editor.linesInserted(editor.line + 2)
 		editor.line++
 		editor.col = len(indent)
 		editor.changed()
@@ -231,13 +243,13 @@ func (editor *Editor) normalKey(key tea.KeyMsg) tea.Cmd {
 	case "u":
 		editor.undo()
 	case "/":
-		editor.mode = searchMode
-		editor.input = nil
+		editor.openLine(searchMode)
 	case "n":
 		editor.search(editor.lastSearch)
 	case ":":
-		editor.mode = commandMode
-		editor.input = nil
+		editor.openLine(commandMode)
+	case "b":
+		editor.toggleBreakpoint(editor.line + 1)
 	case "tab":
 		if editor.output == nil {
 			editor.message = "there is no output to move to yet: :run makes some"
@@ -257,6 +269,9 @@ func (editor *Editor) insertKey(key tea.KeyMsg) {
 	case tea.KeyEnter:
 		editor.newline()
 	case tea.KeyBackspace:
+		if editor.col == 0 && editor.line > 0 {
+			editor.linesRemoved(editor.line + 1)
+		}
 		editor.line, editor.col = editor.contents.deleteBefore(editor.line, editor.col)
 		editor.changed()
 	case tea.KeyTab:
@@ -303,19 +318,28 @@ func (editor *Editor) newline() {
 		indent = indent[:editor.col]
 	}
 	editor.contents.split(editor.line, editor.col, indent)
+	editor.linesInserted(editor.line + 2)
 	editor.line++
 	editor.col = len(indent)
 	editor.changed()
 }
 
+// openLine starts typing on the command or search line, from whatever mode
+// the editor is in, which is where it returns afterwards.
+func (editor *Editor) openLine(line mode) {
+	editor.lineReturn = editor.mode
+	editor.mode = line
+	editor.input = nil
+}
+
 func (editor *Editor) lineKey(key tea.KeyMsg) tea.Cmd {
 	switch key.Type {
 	case tea.KeyEsc, tea.KeyCtrlC:
-		editor.mode = normalMode
+		editor.mode = editor.lineReturn
 	case tea.KeyEnter:
 		entered := string(editor.input)
 		wasMode := editor.mode
-		editor.mode = normalMode
+		editor.mode = editor.lineReturn
 		if wasMode == searchMode {
 			editor.lastSearch = entered
 			editor.search(entered)
@@ -324,7 +348,7 @@ func (editor *Editor) lineKey(key tea.KeyMsg) tea.Cmd {
 		return editor.runCommand(strings.TrimSpace(entered))
 	case tea.KeyBackspace:
 		if len(editor.input) == 0 {
-			editor.mode = normalMode
+			editor.mode = editor.lineReturn
 		} else {
 			editor.input = editor.input[:len(editor.input)-1]
 		}
@@ -350,15 +374,17 @@ func (editor *Editor) runCommand(command string) tea.Cmd {
 		return tea.Quit
 	case "run":
 		editor.run()
+	case "debug":
+		editor.startDebugging()
 	case "close":
 		editor.output = nil
-		editor.mode = normalMode
+		editor.stopDebugging()
 	case "wq", "x":
 		if editor.save() {
 			return tea.Quit
 		}
 	default:
-		editor.message = fmt.Sprintf(":%s is not a command; the commands are :run :close :w :q :wq :q!", command)
+		editor.message = fmt.Sprintf(":%s is not a command; the commands are :run :debug :close :w :q :wq :q!", command)
 	}
 	return nil
 }
@@ -455,7 +481,7 @@ func (editor *Editor) scrollToCursor() {
 	if editor.line >= editor.topLine+rows {
 		editor.topLine = editor.line - rows + 1
 	}
-	columns := max(1, editor.width-editor.gutterWidth())
+	columns := max(1, editor.textWidth()-editor.gutterWidth())
 	if editor.col < editor.leftCol {
 		editor.leftCol = editor.col
 	}

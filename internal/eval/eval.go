@@ -24,6 +24,7 @@ type Scope struct {
 	Values    Values
 	Functions Functions
 	Constants Values
+	trace     *Trace // records the run, when it is being debugged
 }
 
 var operators = map[syntax.Kind]value.Operator{
@@ -189,27 +190,35 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 	if !known {
 		return nil, problemAt(expr, fmt.Sprintf("%s can't be called yet", expr.Callee.Text))
 	}
-	return Call(function, arguments, scope.Functions, scope.Constants)
+	return callFunction(function, expr.Start().Line, arguments, scope)
 }
 
-// Call runs a function with the values it is given. Its body sees only its
-// parameters, its own lets and the program's constants.
-func Call(function *syntax.Function, arguments []value.Value, functions Functions, constants Values) (value.Value, *source.Problem) {
-	inner := Scope{Values: Values{}, Functions: functions, Constants: constants}
-	for name, constant := range constants {
+// callFunction runs a function with the values it is given. Its body sees
+// only its parameters, its own lets and the program's constants. If it fails,
+// its frame stays in the trace, so the debugger shows where it was.
+func callFunction(function *syntax.Function, callLine int, arguments []value.Value, outer Scope) (value.Value, *source.Problem) {
+	inner := Scope{Values: Values{}, Functions: outer.Functions, Constants: outer.Constants, trace: outer.trace}
+	for name, constant := range outer.Constants {
 		inner.Values[name] = constant
 	}
 	for index, parameter := range function.Parameters {
 		inner.Values[parameter.Name.Text] = arguments[index]
 	}
+	inner.trace.entered(function, callLine, arguments)
 	for _, declaration := range function.Body {
 		worked, problem := Expr(declaration.Value, inner)
 		if problem != nil {
 			return nil, problem
 		}
 		inner.Values[declaration.Name.Text] = bind(declaration, worked)
+		inner.trace.bound(declaration, worked)
 	}
-	return Expr(function.Result, inner)
+	result, problem := Expr(function.Result, inner)
+	if problem != nil {
+		return nil, problem
+	}
+	inner.trace.returned(function, result)
+	return result, nil
 }
 
 // bind gives a value to a declaration's name. A new volume takes the name of
@@ -237,13 +246,17 @@ type Binding struct {
 // let is worked out now. If one fails, running stops there, because what
 // follows may depend on it, and the problem says why.
 func Run(declarations []Binding, functions Functions) ([]Binding, *source.Problem) {
+	return run(declarations, functions, nil)
+}
+
+func run(declarations []Binding, functions Functions, trace *Trace) ([]Binding, *source.Problem) {
 	constants := Values{}
 	for _, binding := range declarations {
 		if binding.Declaration.IsConst() {
 			constants[binding.Declaration.Name.Text] = binding.Value
 		}
 	}
-	scope := Scope{Values: Values{}, Functions: functions, Constants: constants}
+	scope := Scope{Values: Values{}, Functions: functions, Constants: constants, trace: trace}
 	var results []Binding
 	for _, binding := range declarations {
 		if binding.Value == nil {
@@ -252,6 +265,7 @@ func Run(declarations []Binding, functions Functions) ([]Binding, *source.Proble
 				return results, problem
 			}
 			binding.Value = bind(binding.Declaration, worked)
+			trace.bound(binding.Declaration, binding.Value)
 		}
 		scope.Values[binding.Declaration.Name.Text] = binding.Value
 		results = append(results, binding)

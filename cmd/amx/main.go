@@ -4,6 +4,8 @@
 //	amx tokens <file.amp>   the tokens of a file, and any problems reading them
 //	amx check <file.amp>    every problem found before running
 //	amx run <file.amp>      check, then run: the value given to every name
+//	amx trace <file.amp>    check, then run, recording every point of the run:
+//	                        what AMT's debugger steps through
 //
 // The exit status is 0 when everything worked, 1 when the program has problems
 // (the JSON describes them), and 2 when amx could not do what it was asked (a
@@ -16,6 +18,7 @@ import (
 	"os"
 
 	"github.com/sebjwallace/associative-memory-programming/internal/check"
+	"github.com/sebjwallace/associative-memory-programming/internal/eval"
 	"github.com/sebjwallace/associative-memory-programming/internal/source"
 	"github.com/sebjwallace/associative-memory-programming/internal/syntax"
 	"github.com/sebjwallace/associative-memory-programming/internal/value"
@@ -43,11 +46,11 @@ type problemReport struct {
 }
 
 type valueReport struct {
-	Keyword string `json:"keyword"`
+	Keyword string `json:"keyword,omitempty"`
 	Name    string `json:"name"`
 	Type    string `json:"type"`
 	Value   string `json:"value"`
-	Line    int    `json:"line"`
+	Line    int    `json:"line,omitempty"`
 	// For a volume or a cell set, what AMT draws, so that it can be read
 	// exactly rather than from the shown text.
 	Volume *volumeReport `json:"volume,omitempty"`
@@ -66,7 +69,7 @@ func describeVolume(volume *value.Volume) *volumeReport {
 	return &volumeReport{volume.Name, volume.Size, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
 }
 
-const usage = "usage: amx tokens|check|run <file.amp>"
+const usage = "usage: amx tokens|check|run|trace <file.amp>"
 
 func main() {
 	if len(os.Args) != 3 {
@@ -102,14 +105,7 @@ func main() {
 			declaration := binding.Declaration
 			report := valueReport{Keyword: declaration.Keyword.Text, Name: declaration.Name.Text,
 				Type: binding.Type.String(), Value: binding.Value.Show(), Line: declaration.Name.Start.Line}
-			switch shown := binding.Value.(type) {
-			case *value.Volume:
-				report.Volume = describeVolume(shown)
-			case value.CellSet:
-				report.Volume = describeVolume(shown.Volume())
-				indexes := append([]int{}, shown.Indexes()...)
-				report.Cells = &indexes
-			}
+			describeDrawable(&report, binding.Value)
 			values = append(values, report)
 		}
 		if values != nil {
@@ -119,9 +115,84 @@ func main() {
 			report["stopped"] = problemReports([]source.Problem{*stopped})[0]
 		}
 		finish(report, stopped != nil)
+	case "trace":
+		program, problems := check.Source(text)
+		report := map[string]any{"file": path, "problems": problemReports(problems), "points": []pointReport{}}
+		if len(problems) > 0 {
+			finish(report, true)
+		}
+		trace := program.Trace()
+		var points []pointReport
+		for _, point := range trace.Points {
+			points = append(points, describePoint(point))
+		}
+		report["points"] = points
+		finish(report, trace.Points[len(trace.Points)-1].Kind == eval.Stopped)
 	default:
 		failure(fmt.Sprintf("%q is not an amx command; %s", command, usage))
 	}
+}
+
+type pointReport struct {
+	Kind    string         `json:"kind"`
+	Line    int            `json:"line"`
+	Depth   int            `json:"depth"`
+	Name    string         `json:"name,omitempty"`
+	Result  *valueReport   `json:"result,omitempty"`
+	Problem *problemReport `json:"problem,omitempty"`
+	Frames  []frameReport  `json:"frames"`
+}
+
+type frameReport struct {
+	Function string        `json:"function"` // empty for the top of the file
+	CallLine int           `json:"call_line,omitempty"`
+	Values   []valueReport `json:"values"`
+}
+
+func describeShown(shown eval.Shown) valueReport {
+	report := valueReport{Name: shown.Name, Type: shown.Type, Value: shown.Text, Keyword: "let"}
+	if shown.IsConst {
+		report.Keyword = "const"
+	}
+	describeDrawable(&report, shown.Value)
+	return report
+}
+
+// describeDrawable adds what AMT would draw for a volume or a cell set.
+func describeDrawable(report *valueReport, shown value.Value) {
+	switch shown := shown.(type) {
+	case *value.Volume:
+		report.Volume = describeVolume(shown)
+	case value.CellSet:
+		report.Volume = describeVolume(shown.Volume())
+		indexes := append([]int{}, shown.Indexes()...)
+		report.Cells = &indexes
+	}
+}
+
+func describePoint(point eval.Point) pointReport {
+	report := pointReport{Kind: point.Kind.String(), Line: point.Line, Depth: point.Depth(), Name: point.Name, Frames: []frameReport{}}
+	if point.Result != nil {
+		result := describeShown(*point.Result)
+		result.Keyword = ""
+		report.Result = &result
+	}
+	if point.Problem != nil {
+		problem := problemReports([]source.Problem{*point.Problem})[0]
+		report.Problem = &problem
+	}
+	for _, frame := range point.Frames {
+		described := frameReport{Function: frame.Function, CallLine: frame.CallLine, Values: []valueReport{}}
+		for _, shown := range frame.Values {
+			value := describeShown(shown)
+			if frame.Function != "" {
+				value.Keyword = "" // a function's frame holds parameters and lets alike
+			}
+			described.Values = append(described.Values, value)
+		}
+		report.Frames = append(report.Frames, described)
+	}
+	return report
 }
 
 func problemReports(problems []source.Problem) []problemReport {
