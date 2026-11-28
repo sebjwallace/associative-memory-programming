@@ -24,8 +24,10 @@ type runOutput struct {
 type outputLine struct {
 	text    string
 	problem bool
+	passed  bool        // a test that passed
 	name    string      // the name given a value, for a line that shows one
 	shown   value.Value // the value, so that a volume or cell set can be drawn
+	line    int         // the line of the text it is about, counted from 1, for enter to go to; 0 for none
 }
 
 // drawable reports whether the line's value has a picture.
@@ -39,11 +41,15 @@ var (
 	outputTitleStyle   = lipgloss.NewStyle().Bold(true)
 	outputProblemStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	outputValueStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	outputPassedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	outputStaleStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Italic(true)
 )
 
 // run runs the text as it stands, saved or not.
 func (editor *Editor) run() {
+	if editor.debug != nil {
+		editor.stopDebugging()
+	}
 	editor.output = editor.runText()
 	editor.output.ranText = editor.contents.text()
 }
@@ -52,7 +58,7 @@ func (editor *Editor) runText() *runOutput {
 	if len(editor.problems) > 0 {
 		output := &runOutput{title: "can't run yet: " + countOf(len(editor.problems), "problem") + " to fix first"}
 		for _, problem := range editor.problems {
-			output.lines = append(output.lines, outputLine{text: problem.Describe(), problem: true})
+			output.lines = append(output.lines, outputLine{text: problem.Describe(), problem: true, line: problem.Start.Line})
 		}
 		return output
 	}
@@ -77,11 +83,71 @@ func (editor *Editor) runText() *runOutput {
 			text:  fmt.Sprintf("%-*s = %s", width, names[index], binding.Value.Show()),
 			name:  binding.Declaration.Name.Text,
 			shown: binding.Value,
+			line:  binding.Declaration.Start().Line,
 		})
 	}
 	if problem != nil {
 		output.title = fmt.Sprintf("stopped at line %d, after %s", problem.Start.Line, countOf(len(bindings), "value"))
-		output.lines = append(output.lines, outputLine{text: "stopped: " + problem.Describe(), problem: true})
+		output.lines = append(output.lines, outputLine{text: "stopped: " + problem.Describe(), problem: true, line: problem.Start.Line})
+	}
+	return output
+}
+
+// test runs the text as it stands with its tests, saved or not.
+func (editor *Editor) test() {
+	if editor.debug != nil {
+		editor.stopDebugging()
+	}
+	editor.output = editor.testText()
+	editor.output.ranText = editor.contents.text()
+}
+
+// testText runs the program's tests, each in its place, and lists how each
+// went: a failed expect is shown as it is written, with what each side was.
+func (editor *Editor) testText() *runOutput {
+	if len(editor.problems) > 0 {
+		output := editor.runText()
+		output.title = "can't test yet: " + countOf(len(editor.problems), "problem") + " to fix first"
+		return output
+	}
+	if len(editor.program.Tests) == 0 {
+		return &runOutput{title: "no tests yet", lines: []outputLine{
+			{text: `write one, such as:  test "apple is red" { expect ... }`},
+		}}
+	}
+	text := editor.contents.text()
+	_, problem, outcomes := editor.program.Test()
+	passed := 0
+	output := &runOutput{}
+	for _, outcome := range outcomes {
+		test := outcome.Test
+		if outcome.Passed() {
+			passed++
+			output.lines = append(output.lines, outputLine{text: "✓ " + test.Title(), passed: true, line: test.Start().Line})
+			continue
+		}
+		output.lines = append(output.lines, outputLine{text: "✗ " + test.Title(), problem: true, line: test.Start().Line})
+		for _, failure := range outcome.Failures {
+			written := text[failure.Expect.Start().Offset:failure.Expect.End().Offset]
+			output.lines = append(output.lines, outputLine{
+				text:    fmt.Sprintf("    line %d: %s, but %s", failure.Expect.Start().Line, written, failure.Detail),
+				problem: true, line: failure.Expect.Start().Line,
+			})
+		}
+		if outcome.Problem != nil {
+			output.lines = append(output.lines, outputLine{text: "    stopped: " + outcome.Problem.Describe(), problem: true,
+				line: outcome.Problem.Start.Line})
+		}
+		if outcome.NotRun != "" {
+			output.lines = append(output.lines, outputLine{text: "    not run: " + outcome.NotRun, problem: true})
+		}
+	}
+	output.title = fmt.Sprintf("tests: %d passed, %d failed", passed, len(outcomes)-passed)
+	if passed == len(outcomes) {
+		output.title = fmt.Sprintf("tests: all %s passed", countOf(len(outcomes), "test"))
+	}
+	if problem != nil {
+		output.title += fmt.Sprintf("; the program stopped on line %d", problem.Start.Line)
 	}
 	return output
 }
@@ -105,6 +171,13 @@ func (editor *Editor) outputKey(key tea.KeyMsg) tea.Cmd {
 		editor.changeLayer(key.String())
 	case ":":
 		editor.openLine(commandMode)
+	case "enter":
+		if line := output.lines[output.selected].line; line > 0 {
+			editor.mode = normalMode
+			editor.line, editor.col = line-1, 0
+			return nil
+		}
+		editor.message = "this line isn't about a place in the text"
 	}
 	output.selected = max(0, min(output.selected, len(output.lines)-1))
 	editor.scrollOutput()
@@ -180,8 +253,11 @@ func (editor *Editor) outputLines() []string {
 		if index < len(output.lines) {
 			line := output.lines[index]
 			style := outputValueStyle
-			if line.problem {
+			switch {
+			case line.problem:
 				style = outputProblemStyle
+			case line.passed:
+				style = outputPassedStyle
 			}
 			text = " " + line.text
 			if editor.mode == outputMode && index == output.selected {

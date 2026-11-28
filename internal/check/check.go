@@ -20,6 +20,7 @@ import (
 type Program struct {
 	Declarations []Declaration
 	Functions    eval.Functions
+	Tests        []eval.TestCase
 }
 
 // Declaration is a checked declaration: its type, and for a const its value.
@@ -73,6 +74,7 @@ type named struct {
 // body, or a function's signature.
 type scope struct {
 	function *syntax.Function // nil at the top of the file
+	test     *syntax.Test     // the test being checked, if this is a test's body
 	// everywhere holds every name declared in the scope, so a name used too
 	// early can be told apart from a name that doesn't exist.
 	everywhere map[string]syntax.Token
@@ -91,6 +93,7 @@ type checker struct {
 	top       *scope
 	constants eval.Values
 	calls     map[string][]syntax.Token // the functions each function calls
+	tests     map[string]*syntax.Test   // the tests written so far, by name
 	// madeProblem is why the last knownHolder couldn't make a volume or space
 	// from its constants, if that was the reason.
 	madeProblem error
@@ -103,6 +106,7 @@ func Check(file *syntax.File) (*Program, []source.Problem) {
 		top:       newScope(nil),
 		constants: eval.Values{},
 		calls:     map[string][]syntax.Token{},
+		tests:     map[string]*syntax.Test{},
 	}
 	program := &Program{Functions: eval.Functions{}}
 
@@ -118,11 +122,25 @@ func Check(file *syntax.File) (*Program, []source.Problem) {
 	for _, function := range file.Functions {
 		checker.signature(function)
 	}
+	// Declarations and tests are checked in the order written: a test sees
+	// what is declared above it, as the program will have it when the test runs.
+	nextTest := 0
+	tests := file.Tests
+	checkTestsBefore := func(offset int) {
+		for nextTest < len(tests) && tests[nextTest].Start().Offset < offset {
+			if checker.test(tests[nextTest]) {
+				program.Tests = append(program.Tests, eval.TestCase{Test: tests[nextTest], After: len(program.Declarations)})
+			}
+			nextTest++
+		}
+	}
 	for _, declaration := range file.Declarations {
+		checkTestsBefore(declaration.Start().Offset)
 		if checked, ok := checker.topDeclaration(declaration); ok {
 			program.Declarations = append(program.Declarations, checked)
 		}
 	}
+	checkTestsBefore(int(^uint(0) >> 1))
 	for _, function := range file.Functions {
 		if found := checker.functions[function.Name.Text]; found != nil && found.function == function && checker.body(function) {
 			program.Functions[function.Name.Text] = function
@@ -149,6 +167,12 @@ func (program *Program) Run() ([]eval.Binding, *source.Problem) {
 func (program *Program) Trace() *eval.Trace {
 	trace, _, _ := eval.RunTraced(program.bindings(), program.Functions)
 	return trace
+}
+
+// Test runs a checked program with its tests, each in its place, and gives
+// how each went.
+func (program *Program) Test() ([]eval.Binding, *source.Problem, []eval.TestOutcome) {
+	return eval.RunTests(program.bindings(), program.Functions, program.Tests)
 }
 
 func (program *Program) bindings() []eval.Binding {
@@ -253,6 +277,11 @@ func (checker *checker) declaration(declaration *syntax.Declaration, in *scope) 
 	if earlier, taken := in.visible[name.Text]; taken {
 		checker.report(name.Start, name.End, "%s is already declared on line %d, as %s: a name always means one value, "+
 			"so it can't be declared again", name.Text, earlier.token.Start.Line, earlier.what)
+		if in != checker.top {
+			// In a body, what was meant by the name from here on is unclear, so
+			// later uses of it aren't reported again.
+			in.visible[name.Text] = named{token: name, what: earlier.what}
+		}
 		return value.NoType, false
 	}
 	entry := named{token: name, isConst: declaration.IsConst(), what: "a let"}
@@ -345,15 +374,7 @@ func (checker *checker) body(function *syntax.Function) bool {
 	}
 
 	resultType, resultOK := checker.expr(function.Result, in)
-	// A result must be used (chapter 8.4): one kept in a let and never looked
-	// at again is a question whose answer, heat and ties are silently dropped.
-	for _, declaration := range function.Body {
-		if found := in.visible[declaration.Name.Text]; found.valueType.Kind == value.ResultKind && in.uses[declaration.Name.Text] == 0 {
-			checker.report(declaration.Name.Start, declaration.Name.End, "%s is a result that is never used: its answer, "+
-				"heat and ties would be dropped. Examine it, return it or pass it on", declaration.Name.Text)
-			ok = false
-		}
-	}
+	ok = checker.resultsUsed(function.Body, in) && ok
 	if resultOK && found.result.Known() && resultType != found.result {
 		checker.reportAt(function.Result, "%s returns %s, but this is %s",
 			function.Name.Text, found.result.Describe(), resultType.Describe())
@@ -522,6 +543,10 @@ func (checker *checker) name(name syntax.Token, in *scope) (value.Type, bool) {
 	case !visible && in.everywhere[name.Text].Text != "":
 		checker.report(name.Start, name.End, "%s is used before it is declared, on line %d: declare it first",
 			name.Text, in.everywhere[name.Text].Start.Line)
+		return value.NoType, false
+	case !visible && in.test != nil && checker.top.everywhere[name.Text].Text != "":
+		checker.report(name.Start, name.End, "%s is declared below this test, on line %d: a test sees what is declared above it",
+			name.Text, checker.top.everywhere[name.Text].Start.Line)
 		return value.NoType, false
 	case !visible && in.function != nil && checker.top.everywhere[name.Text].Text != "":
 		checker.report(name.Start, name.End, "%s can only use its parameters, its own lets and constants, but %s is a let "+
@@ -722,9 +747,15 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		}
 		if reference, isName := unwrap(argument.Value).(*syntax.NameRef); isName {
 			if holder := in.visible[reference.Name.Text]; holder.valueType.HoldsCells() && !holder.writable {
-				checker.reportAt(argument.Value, "%s writes to %s (its parameter %s is marked mut), so %s must be one %s may write to: "+
-					"mark it mut in %s's parameters", callee.Text, reference.Name.Text, parameters[index].Name.Text,
-					reference.Name.Text, in.function.Name.Text, in.function.Name.Text)
+				if in.test != nil {
+					checker.reportAt(argument.Value, "%s writes to %s (its parameter %s is marked mut), but a test only reads the "+
+						"program's volumes: give it a volume the test makes itself", callee.Text, reference.Name.Text,
+						parameters[index].Name.Text)
+				} else {
+					checker.reportAt(argument.Value, "%s writes to %s (its parameter %s is marked mut), so %s must be one %s may write to: "+
+						"mark it mut in %s's parameters", callee.Text, reference.Name.Text, parameters[index].Name.Text,
+						reference.Name.Text, in.function.Name.Text, in.function.Name.Text)
+				}
 				ok = false
 			}
 		}
@@ -955,4 +986,18 @@ func encodingsOf(known value.Value) []value.Encoding {
 // evalConstant works out a constant expression with the constants known so far.
 func evalConstant(expr syntax.Expr, checker *checker) (value.Value, *source.Problem) {
 	return eval.Expr(expr, eval.Scope{Values: checker.constants})
+}
+
+// resultsUsed reports results kept in a let and never used again: a result
+// must be used (chapter 8.4), or its answer, heat and ties are silently dropped.
+func (checker *checker) resultsUsed(declarations []*syntax.Declaration, in *scope) bool {
+	ok := true
+	for _, declaration := range declarations {
+		if found := in.visible[declaration.Name.Text]; found.valueType.Kind == value.ResultKind && in.uses[declaration.Name.Text] == 0 {
+			checker.report(declaration.Name.Start, declaration.Name.End, "%s is a result that is never used: its answer, "+
+				"heat and ties would be dropped. Examine it, return it or pass it on", declaration.Name.Text)
+			ok = false
+		}
+	}
+	return ok
 }

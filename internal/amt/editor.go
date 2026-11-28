@@ -377,6 +377,8 @@ func (editor *Editor) runCommand(command string) tea.Cmd {
 		editor.run()
 	case "debug":
 		editor.startDebugging()
+	case "test":
+		editor.test()
 	case "close":
 		editor.output = nil
 		editor.stopDebugging()
@@ -385,7 +387,7 @@ func (editor *Editor) runCommand(command string) tea.Cmd {
 			return tea.Quit
 		}
 	default:
-		editor.message = fmt.Sprintf(":%s is not a command; the commands are :run :debug :close :w :q :wq :q!", command)
+		editor.message = fmt.Sprintf(":%s is not a command; the commands are :run :test :debug :close :w :q :wq :q!", command)
 	}
 	return nil
 }

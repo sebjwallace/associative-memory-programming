@@ -1,5 +1,6 @@
 // fruit.amp: one program that grows as AMP does.
 // Everything here runs today: open it in AMT and type :run to see every value,
+// or :test to run its tests (chapter 11), each written next to what it checks,
 // then press tab and move with j and k: volumes and cell sets are drawn.
 // Or type :debug to step through it a line at a time (n next, s into a call,
 // N back), with every value beside the text.
@@ -102,6 +103,19 @@ let apple_is_red: Bool = red in apple
 let same_cells: Bool = apple_and_cherry == red
 let apple_size: Int = apple.size
 
+// A test states what must hold, and runs where it is written, on the program
+// as it stands there. It only reads: it never changes the program.
+test "apple and cherry share red" {
+   expect apple & cherry == red
+   expect red in apple
+}
+
+test "the operators are set operations" {
+   expect only_apple + apple_and_cherry == apple
+   expect where_they_differ == (apple + cherry) - (apple & cherry)
+   expect nothing_shared == fruit{}
+}
+
 // A function over volumes is given the volume it works on, and its cell sets
 // belong to whichever volume it is given.
 fn shared_by(fruit: Volume, first: CellSet[fruit], second: CellSet[fruit]) -> CellSet[fruit] {
@@ -143,6 +157,12 @@ let sour_things: Assembly[fruit] = learn_shared(fruit, cherry_fruit, lemon_fruit
 let apple_is_fixed: Bool = apple_fruit.fixed
 let sour_source: Source = sour_things.source
 
+test "the abstractions are what the fruit share" {
+   expect red_things.cells == fruit{words{"red"}}
+   expect sour_things.cells == cherry_fruit.cells & lemon_fruit.cells
+   expect apple_fruit.fixed
+}
+
 // ── Asking ───────────────────────────────────────────────────────────────────
 // Asking a volume gives a result: what the cue completed to, the rivals that
 // tied and were held open, and the heat left over (chapter 8). Rivals compete
@@ -177,6 +197,31 @@ fn fruit_like(fruit: Volume, words_from: Encoder, description: Text) -> Result[f
 }
 
 let red_and_sour: Result[fruit] = fruit_like(fruit, words, "red sour")
+
+// Tests can say where heat and ties must, and must not, appear.
+test "a known fruit is cool" {
+   let apple_completion: Result[fruit] = complete(fruit, fruit{words{"apple"}})
+   expect apple_completion.heat.total == 0
+   expect apple_completion.cells == apple_fruit.cells
+}
+
+test "fixed structure wins" {
+   let red_completion: Result[fruit] = complete(fruit, fruit{words{"red"}})
+   expect red_completion.settled
+   expect red_completion.candidates[1].cells == apple_fruit.cells
+}
+
+test "sour is held open between cherry and lemon" {
+   expect sour_asked.settled == false
+   expect sour_asked.ties.size == 2
+   expect sour_asked.heat.contested == fruit{words{"sour"}}
+   expect sour_asked.heat.unexplained == fruit{}
+}
+
+test "what nothing explains is heat" {
+   expect apple_and_more.heat.unexplained == fruit{64}
+   expect apple_and_more.heat.at(fruit{words{"apple"}}) == 0
+}
 
 // ── Space ────────────────────────────────────────────────────────────────────
 // Spatial memory is a type of its own: a Space has points laid out in a shape,
@@ -214,6 +259,12 @@ let written: CellSet[page] = word_apple + word_red + page.lay(characters.encode(
 // every point: & puts them together, one letter at one point, by hand.
 let by_hand: CellSet[page] = page.at(1, 1) & page.of("a") + page.at(2, 1) & page.of("p")
 let starts_the_same: Bool = by_hand in word_apple
+
+test "the page holds its words" {
+   expect by_hand in word_apple
+   expect word_apple & word_red == page{}
+   expect (written & page.of("p")).size == 2
+}
 let every_p: CellSet[page] = page.of("p")                  // a "p" at every point
 let crowded: CellSet[page] = written + page.at(1, 1) & page.of("b")   // two letters at one point: drawn as ◆
 
@@ -224,6 +275,11 @@ let life: Space = Space(shape: [8, 6], palette: life_states, density: 1)
 
 let glider_points: CellSet[life] = life.at(2, 1) + life.at(3, 2) + life.at(1, 3) + life.at(2, 3) + life.at(3, 3)
 let glider: CellSet[life] = life.of("#") & glider_points + (life.of("-") - glider_points)
+
+test "the glider has five live points, and every point one value" {
+   expect (glider & life.of("#")).size == 5
+   expect glider.size == 48
+}
 
 // Three dimensions are drawn one layer at a time: [ and ] move between them.
 let bowl: Space = Space(shape: [6, 6, 3], capacity: 1, density: 0 to 1)

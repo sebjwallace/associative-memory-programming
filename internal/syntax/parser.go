@@ -72,7 +72,7 @@ func startsDeclaration(token Token) bool {
 		return false
 	}
 	switch token.Text {
-	case "let", "const", "fn", "test":
+	case "let", "const", "fn", "test", "expect":
 		return true
 	}
 	return false
@@ -100,9 +100,12 @@ func (parser *parser) topLevel(file *File) {
 		file.Functions = append(file.Functions, parser.function())
 		return
 	case start.Kind == Keyword && start.Text == "test":
-		parser.fail(start, "test isn't built yet: so far a program declares values with let and const, and functions with fn")
+		file.Tests = append(file.Tests, parser.test())
+		return
+	case start.Kind == Keyword && start.Text == "expect":
+		parser.fail(start, "expect states what a test checks, so it belongs inside a test: test \"...\" { expect ... }")
 	}
-	parser.fail(start, "expected a declaration (let, const or fn), but found "+describe(start))
+	parser.fail(start, "expected a declaration (let, const or fn) or a test, but found "+describe(start))
 }
 
 // skipPast passes over everything that couldn't be read, from the token at
@@ -130,9 +133,9 @@ func (parser *parser) skipPast(startIndex int) {
 	}
 }
 
-// declaration reads let or const. Inside a function, the body's next
-// statement or its closing } may follow.
-func (parser *parser) declaration(insideFunction bool) *Declaration {
+// declaration reads let or const. Inside a block (a function's or a test's
+// body), the block's next statement or its closing } may follow.
+func (parser *parser) declaration(insideBlock bool) *Declaration {
 	keyword := parser.advance()
 	name := parser.peek()
 	if name.Kind == TypeName {
@@ -146,13 +149,42 @@ func (parser *parser) declaration(insideFunction bool) *Declaration {
 
 	next := parser.peek()
 	ends := next.Kind == EndOfFile || startsDeclaration(next)
-	if insideFunction {
-		ends = next.Kind == RightBrace || (next.Kind == Keyword && (next.Text == "let" || next.Text == "return"))
+	if insideBlock {
+		ends = next.Kind == RightBrace || (next.Kind == Keyword && (next.Text == "let" || next.Text == "return" || next.Text == "expect"))
 	}
 	if !ends {
 		parser.fail(next, fmt.Sprintf("the value of %s should end here, but %s follows%s", name.Text, describe(next), notYet(next)))
 	}
 	return &Declaration{Keyword: keyword, Name: name, Type: typeExpr, Value: value}
+}
+
+// test reads test "name" { let ... expect ... }.
+func (parser *parser) test() *Test {
+	test := &Test{Keyword: parser.advance()}
+	test.Name = parser.expect(TextLit, `expected the test's name, in quotes, as in test "apple is red" { ... }`)
+	parser.expect(LeftBrace, "expected { to begin the test")
+	for {
+		next := parser.peek()
+		switch {
+		case next.Kind == Keyword && next.Text == "let":
+			test.Body = append(test.Body, Statement{Let: parser.declaration(true)})
+		case next.Kind == Keyword && next.Text == "expect":
+			expect := &Expect{Keyword: parser.advance(), Value: parser.expression()}
+			if after := parser.peek(); after.Kind != RightBrace && !(after.Kind == Keyword && (after.Text == "let" || after.Text == "expect")) {
+				parser.fail(after, fmt.Sprintf("what is expected should end here, but %s follows%s", describe(after), notYet(after)))
+			}
+			test.Body = append(test.Body, Statement{Expect: expect})
+		case next.Kind == RightBrace:
+			test.Close = parser.advance()
+			return test
+		case next.Kind == Keyword && next.Text == "const":
+			parser.fail(next, "a const belongs at the top of the file: inside a test, use let")
+		case next.Kind == Keyword && next.Text == "return":
+			parser.fail(next, "a test returns nothing: it states what must hold, with expect")
+		default:
+			parser.fail(next, "expected let or expect in the test, or } to end it, but found "+describe(next)+notYet(next))
+		}
+	}
 }
 
 func (parser *parser) function() *Function {

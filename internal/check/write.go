@@ -24,6 +24,10 @@ func (checker *checker) write(write *syntax.Write, in *scope) (value.Type, bool)
 	case volumeType.Kind != value.VolumeKind:
 		checker.report(volume.Start, volume.End, "%s is %s: structure is written into a volume", volume.Text, volumeType.Describe())
 		return value.NoType, false
+	case !found.writable && in.test != nil:
+		checker.report(volume.Start, volume.End, "a test only reads the program's volumes, so it can't write into %s: "+
+			"a test examines the program and never changes it. To write, make a volume in the test", volume.Text)
+		ok = false
 	case !found.writable && in.function != nil:
 		checker.report(volume.Start, volume.End, "%s may only read %s: to write to it, mark the parameter mut, as in (%s: mut Volume)",
 			in.function.Name.Text, volume.Text, volume.Text)

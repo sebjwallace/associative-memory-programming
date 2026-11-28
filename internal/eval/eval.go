@@ -479,6 +479,13 @@ func Run(declarations []Binding, functions Functions) ([]Binding, *source.Proble
 }
 
 func run(declarations []Binding, functions Functions, trace *Trace) ([]Binding, *source.Problem) {
+	return runWith(declarations, functions, trace, nil)
+}
+
+// runWith runs the program, calling between each time one more declaration
+// has its value (with how many have, and the scope as it stands), so that
+// tests can run in their places.
+func runWith(declarations []Binding, functions Functions, trace *Trace, between func(done int, scope Scope)) ([]Binding, *source.Problem) {
 	constants := Values{}
 	for _, binding := range declarations {
 		if binding.Declaration.IsConst() {
@@ -487,6 +494,9 @@ func run(declarations []Binding, functions Functions, trace *Trace) ([]Binding, 
 	}
 	scope := Scope{Values: Values{}, Functions: functions, Constants: constants, trace: trace}
 	var results []Binding
+	if between != nil {
+		between(0, scope)
+	}
 	for _, binding := range declarations {
 		if binding.Value == nil {
 			worked, problem := Expr(binding.Declaration.Value, scope)
@@ -498,6 +508,9 @@ func run(declarations []Binding, functions Functions, trace *Trace) ([]Binding, 
 		}
 		scope.Values[binding.Declaration.Name.Text] = binding.Value
 		results = append(results, binding)
+		if between != nil {
+			between(len(results), scope)
+		}
 	}
 	return results, nil
 }

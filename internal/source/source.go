@@ -15,6 +15,9 @@ type Pos struct {
 	Col    int
 }
 
+// String gives a place as it is written in messages: line 3, col 12.
+func (pos Pos) String() string { return fmt.Sprintf("line %d, col %d", pos.Line, pos.Col) }
+
 // Stage says which part of AMP found a problem.
 type Stage int
 

@@ -173,7 +173,7 @@ func TestParseProblems(t *testing.T) {
 	expectProblem(t, "let apple_count: Int = 3 4", source.Parsing, 1, 26, "should end here")
 	expectProblem(t, "let apple_count: Int = (3 + 4", source.Parsing, 1, 30, "expected ) to close")
 	expectProblem(t, "let small: Bool = 1 < 2 < 3", source.Parsing, 1, 25, "can't be chained")
-	expectProblem(t, "test apple_count { }", source.Parsing, 1, 1, "test isn't built yet")
+	expectProblem(t, "test apple_count { }", source.Parsing, 1, 6, "expected the test's name, in quotes")
 	expectProblem(t, "apple_count", source.Parsing, 1, 1, "expected a declaration")
 	expectProblem(t, "let apple: Int = (1){3}", source.Parsing, 1, 21, "written straight after the volume's name")
 	expectProblem(t, "let share: Ratio = 2% to 10% to 20%", source.Parsing, 1, 30, "a range has two ends")

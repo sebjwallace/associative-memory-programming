@@ -5,7 +5,39 @@ package syntax
 type File struct {
 	Declarations []*Declaration
 	Functions    []*Function
+	Tests        []*Test
 }
+
+// Test checks the program it sits in (chapter 11): test "name" { ... }. Its
+// body declares values with let and states what must hold with expect, in
+// any order.
+type Test struct {
+	Keyword Token
+	Name    Token // the test's name, as text in quotes
+	Body    []Statement
+	Close   Token
+}
+
+func (test *Test) Start() Pos { return test.Keyword.Start }
+func (test *Test) End() Pos   { return test.Close.End }
+
+// Title gives the test's name without its quotes.
+func (test *Test) Title() string { return test.Name.Text[1 : len(test.Name.Text)-1] }
+
+// Statement is one line of a test's body: a let, or an expect.
+type Statement struct {
+	Let    *Declaration
+	Expect *Expect
+}
+
+// Expect states what must hold: expect apple_heat == 0.
+type Expect struct {
+	Keyword Token
+	Value   Expr
+}
+
+func (expect *Expect) Start() Pos { return expect.Keyword.Start }
+func (expect *Expect) End() Pos   { return expect.Value.End() }
 
 // Function is fn name(parameters) -> Type { body }. The body declares values
 // with let and ends by returning one.

@@ -6,6 +6,8 @@
 //	amx run <file.amp>      check, then run: the value given to every name
 //	amx trace <file.amp>    check, then run, recording every point of the run:
 //	                        what AMT's debugger steps through
+//	amx test <file.amp>     check, then run the program with its tests: how
+//	                        each went, and what was found where one failed
 //
 // The exit status is 0 when everything worked, 1 when the program has problems
 // (the JSON describes them), and 2 when amx could not do what it was asked (a
@@ -267,7 +269,7 @@ func describePoints(space *value.Space, cells value.CellSet) []heldReport {
 	return points
 }
 
-const usage = "usage: amx tokens|check|run|trace <file.amp>"
+const usage = "usage: amx tokens|check|run|trace|test <file.amp>"
 
 func main() {
 	if len(os.Args) != 3 {
@@ -313,6 +315,26 @@ func main() {
 			report["stopped"] = problemReports([]source.Problem{*stopped})[0]
 		}
 		finish(report, stopped != nil)
+	case "test":
+		program, problems := check.Source(text)
+		report := map[string]any{"file": path, "problems": problemReports(problems), "tests": []testReport{}}
+		if len(problems) > 0 {
+			finish(report, true)
+		}
+		_, stopped, outcomes := program.Test()
+		tests := []testReport{}
+		passed := 0
+		for _, outcome := range outcomes {
+			if outcome.Passed() {
+				passed++
+			}
+			tests = append(tests, describeOutcome(outcome, text))
+		}
+		report["tests"], report["passed"], report["failed"] = tests, passed, len(outcomes)-passed
+		if stopped != nil {
+			report["stopped"] = problemReports([]source.Problem{*stopped})[0]
+		}
+		finish(report, passed < len(outcomes))
 	case "trace":
 		program, problems := check.Source(text)
 		report := map[string]any{"file": path, "problems": problemReports(problems), "points": []pointReport{}}
@@ -423,6 +445,43 @@ func describePoint(point eval.Point) pointReport {
 			described.Values = append(described.Values, value)
 		}
 		report.Frames = append(report.Frames, described)
+	}
+	return report
+}
+
+// testReport is how one test went: passed, failed (with each expect that
+// didn't hold, as written, and what was found), stopped, or not run.
+type testReport struct {
+	Name     string          `json:"name"`
+	Line     int             `json:"line"`
+	Outcome  string          `json:"outcome"`
+	Failures []failureReport `json:"failures,omitempty"`
+	Problem  *problemReport  `json:"problem,omitempty"`
+	NotRun   string          `json:"not_run,omitempty"`
+}
+
+type failureReport struct {
+	Expect string   `json:"expect"` // as written
+	Detail string   `json:"detail"` // what was found
+	Start  position `json:"start"`
+}
+
+func describeOutcome(outcome eval.TestOutcome, text string) testReport {
+	report := testReport{Name: outcome.Test.Title(), Line: outcome.Test.Start().Line, Outcome: "passed", NotRun: outcome.NotRun}
+	for _, failure := range outcome.Failures {
+		report.Outcome = "failed"
+		report.Failures = append(report.Failures, failureReport{
+			Expect: text[failure.Expect.Start().Offset:failure.Expect.End().Offset], Detail: failure.Detail,
+			Start: at(failure.Expect.Start()),
+		})
+	}
+	if outcome.Problem != nil {
+		report.Outcome = "stopped"
+		problem := problemReports([]source.Problem{*outcome.Problem})[0]
+		report.Problem = &problem
+	}
+	if outcome.NotRun != "" {
+		report.Outcome = "not_run"
 	}
 	return report
 }
