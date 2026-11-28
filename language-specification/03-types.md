@@ -41,7 +41,9 @@ genuinely needed.
 | Type | Holds | Chapter |
 |---|---|---|
 | `Volume` | a bounded part of the substrate: cells, with a size and a density | 5 |
-| `CellSet[V]` | a set of cells in volume `V` | 5 |
+| `Space` | spatial memory: points in a shape, each holding a capacity of cells, with a density per point | 13 |
+| `Palette` | what each of a space's point's cells means | 13 |
+| `CellSet[V]` | a set of cells in volume or space `V` | 5, 13 |
 | `Encoder` | the boundary with the outside world | 6 |
 | `Encoding` | one step of encoded input: indexes, a label and a source | 6 |
 | `Assembly[V]` | a piece of structure in volume `V` | 7 |

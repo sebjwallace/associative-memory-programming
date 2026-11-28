@@ -38,7 +38,7 @@ may change its spelling without the construct changing its meaning.
 | 10 | [Functions and effects](10-functions-and-effects.md) | Mostly stable |
 | 11 | [Tests](11-tests.md) | In progress |
 | 12 | [Errors](12-errors.md) | Stable |
-| 13 | [Space: shaped volumes](13-space.md) | In progress |
+| 13 | [Space](13-space.md) | In progress; spaces, capacity, density and palettes decided |
 | 14 | [Open questions](14-open-questions.md) | In progress |
 
 ## Conventions used in this specification
@@ -61,9 +61,10 @@ volumes and the settling of a program are the next major topic (chapter 14), and
 no existing one could replace.
 
 **Space** is the next idea with a strong precedent: in the research, procedures learned and run inside associative
-memory depended on content written at places and read by a moving focus. Chapter 13 sets out, as a proposal, how the
-language could give space a home inside the substrate (volumes with a shape, geometry only, relations learned in
-assemblies), so that a program can be seen thinking.
+memory depended on content written at places and read by a moving focus. Chapter 13 gives space a home inside the
+substrate: spaces, a type of their own beside volumes, with points in a shape, a capacity of cells at each point, a
+density per point and palettes saying what those cells mean (decided); geometry only, with relations learned in
+assemblies, so that a program can be seen thinking (proposed).
 
 Learning is deliberately **not** built in. The language provides the primitives every learning method is built from, and
 learning procedures are written in AMP (chapter 7), because the right way for associative memory to learn is still a

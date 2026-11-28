@@ -41,16 +41,24 @@ Words agreed with the owner. Where a word is still open, it is marked.
 
 - **Substrate.** Everything a running program holds: every cell in every volume, the structure between them, and the
   activity and heat within them, whether held in RAM or stored on disk. One interconnected material.
-- **Cell.** The smallest unit of the substrate. Active or not, nothing more. Every cell belongs to exactly one volume.
+- **Cell.** The smallest unit of the substrate. Active or not, nothing more. Every cell belongs to exactly one volume
+  or space.
 - **Volume.** A container of cells, with behaviour of its own: its size, and its density (how many of its cells may be
-  active, which may move within a declared range). A volume knows nothing about encoders.
-- **Index.** A cell's position in its volume, numbered from 1.
+  active, which may move within a declared range). Schematic memory. A volume has no shape, and knows nothing about
+  encoders.
+- **Space.** Spatial memory: points laid out in a shape, each holding the same number of cells (its capacity), with a
+  density per point (how many of a point's cells may be active at once). The only geometry in AMP. Separate from a
+  volume.
+- **Point.** A position in a space's shape, given by coordinates counted from 1.
+- **Capacity.** How many cells each point of a space holds: the values a point can take.
+- **Palette.** What each of a point's cells means, such as the letters of a page. A value of the language.
+- **Index.** A cell's position in its volume or space, numbered from 1.
 - **Encoder.** The boundary with the outside world: it turns input (text, readings, sound, images) into encodings. It
   knows nothing about volumes.
 - **Encoding.** What an encoder returns for one step of input: a set of indexes, the label they stand for, and the
   source they came from. A whole input is a list of encodings, one per step. An encoding belongs to no volume.
 - **Label.** The name an encoder gave to some indexes, such as "3". Written in quotes.
-- **Cell set.** A set of cells in one volume, and nothing more: it says which cells, not whether they are active or hot.
+- **Cell set.** A set of cells in one volume or space, and nothing more: it says which cells, not whether they are active or hot.
   Cues, the cells of an assembly, a volume's activity and the hot cells of a heat value are all cell sets. Type
   `CellSet[V]`.
 - **Activity.** Which cells of a volume are active at a moment: a cell set read from the volume.
@@ -175,7 +183,7 @@ let digits: Volume = Volume(size: 64, density: 2% to 10%)
 let first_digit: CellSet[digits] = digits{12}
 ```
 
-The types established so far are `Encoder`, `Encoding`, `Volume`, `CellSet[V]`, `Assembly[V]`, `Heat[V]`, `HeatModel` and `Result[V]`,
+The types established so far are `Encoder`, `Encoding`, `Volume`, `Space`, `Palette`, `CellSet[V]`, `Assembly[V]`, `Heat[V]`, `HeatModel` and `Result[V]`,
 with `Int`, `Ratio`, `Bool`, `Text` and `List[...]` underneath. *Why:* LG-GOL-2 and LG-OPZ-2; and because a state passed to the wrong volume, or a
 result treated as a state, is the kind of mistake that is easy to make and hard to see. *If violated:* readers must
 guess what values are, and the interpreter can no longer catch mistakes before running.

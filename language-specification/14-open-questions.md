@@ -33,8 +33,8 @@
 - What each heat dynamic does in each built-in heat model, and their names. *Chapter 9.*
 - Whether energy appears in the language. *Chapter 9; the system contract.*
 - How volumes connect to each other, and how a program settles: AMP's own model of computation. *Not yet a chapter.*
-- Space: shaped volumes, addressing by coordinates, moves as structure, a focus as a cell set, perception and
-  imagination through one connection, and how places are encoded. *Chapter 13.*
+- Space: focus and how much of a space is attended to, moves as structure, perception and imagination through one
+  connection, palettes of colour, whether structure forms in a space, and how points are encoded. *Chapter 13.*
 
 ## Running programs
 

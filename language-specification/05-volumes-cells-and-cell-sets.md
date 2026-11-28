@@ -21,6 +21,10 @@ A volume declares:
 
 A volume knows nothing about encoders (chapter 6). It is pure: cells and their behaviour.
 
+**A volume has no shape.** Its cells have no geometry: no cell is beside or above another. Spatial memory, where points
+have places and neighbours, is a separate type, `Space` (chapter 13, decided 2026-11-28). How a volume's cells are laid
+out on a screen is a choice for the tools that draw it.
+
 **Why density, and why a range.** "Density" has one reading, the proportion that is active, where "sparsity" is used
 both ways in the literature. A proportion means the same thing at any volume size. A range lets activity rise when it
 needs to (for example, to find missing context) and settle back.
