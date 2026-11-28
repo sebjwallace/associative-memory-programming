@@ -57,6 +57,8 @@ type valueReport struct {
 	Space  *spaceReport  `json:"space,omitempty"`
 	Cells  *[]int        `json:"cells,omitempty"`  // present, possibly empty, for every cell set
 	Points []heldReport  `json:"points,omitempty"` // for a cell set of a space: the points it holds values at
+	// For an encoding, or a list of them: each one's label, indexes and source.
+	Encodings []encodingReport `json:"encodings,omitempty"`
 }
 
 type volumeReport struct {
@@ -81,6 +83,24 @@ type spaceReport struct {
 	Lowest   int      `json:"lowest_density"`
 	Highest  int      `json:"highest_density"`
 	Size     int      `json:"size"`
+}
+
+type encodingReport struct {
+	Label   string       `json:"label"`
+	Indexes []int        `json:"indexes"`
+	Source  sourceReport `json:"source"`
+}
+
+type sourceReport struct {
+	Line  int    `json:"line"`
+	Col   int    `json:"col"`
+	Split string `json:"split,omitempty"` // word or character; empty for a label asked for by name
+	Step  int    `json:"step,omitempty"`
+}
+
+func describeEncoding(encoding value.Encoding) encodingReport {
+	source := encoding.Source
+	return encodingReport{encoding.Label, encoding.Indexes, sourceReport{source.Line, source.Col, source.Split, source.Step}}
 }
 
 // heldReport is one point of a cell set of a space, and the values it holds:
@@ -214,6 +234,15 @@ func describeShown(shown eval.Shown) valueReport {
 // describeDrawable adds what AMT would draw for a volume or a cell set.
 func describeDrawable(report *valueReport, shown value.Value) {
 	switch shown := shown.(type) {
+	case value.Encoding:
+		report.Encodings = []encodingReport{describeEncoding(shown)}
+	case value.List:
+		report.Encodings = []encodingReport{}
+		for _, item := range shown.Items {
+			if encoding, isEncoding := item.(value.Encoding); isEncoding {
+				report.Encodings = append(report.Encodings, describeEncoding(encoding))
+			}
+		}
 	case *value.Volume:
 		report.Volume = describeVolume(shown)
 	case *value.Space:

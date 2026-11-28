@@ -122,7 +122,7 @@ func TestTypeProblems(t *testing.T) {
 }
 
 func TestTypesNotBuiltYetAreExplained(t *testing.T) {
-	expectProblem(t, `let words: Encoder = 1`, source.Checking, 1, 12, "encoders aren't built yet")
+	expectProblem(t, `let fruit_result: Result = 1`, source.Checking, 1, 19, "results aren't built yet")
 	expectProblem(t, `let fruit: Fruit = 1`, source.Checking, 1, 12, "no type called Fruit")
 	expectProblem(t, `let fruit: Int = Assembly(1)`, source.Checking, 1, 18, "assemblies aren't built yet")
 	expectProblem(t, `let size: Int[fruit] = 1`, source.Checking, 1, 11, "Int has no parameters")

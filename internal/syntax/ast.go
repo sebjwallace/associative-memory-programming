@@ -137,6 +137,17 @@ type Method struct {
 	Close     Token
 }
 
+// Index picks one item of a list, by its position counted from 1: apple_line[1].
+type Index struct {
+	Target   Expr
+	Open     Token
+	Position Expr
+	Close    Token
+}
+
+func (index *Index) Start() Pos { return index.Target.Start() }
+func (index *Index) End() Pos   { return index.Close.End }
+
 // List is values written in brackets: [12, 8].
 type List struct {
 	Open     Token

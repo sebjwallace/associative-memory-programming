@@ -165,16 +165,18 @@ func (checker *checker) method(method *syntax.Method, in *scope) (value.Type, bo
 	}
 	name := method.Name
 	switch {
-	case targetType.Kind == value.SpaceKind && (name.Text == "at" || name.Text == "of"):
+	case targetType.Kind == value.SpaceKind && (name.Text == "at" || name.Text == "of" || name.Text == "lay"):
+	case targetType.Kind == value.EncoderKind && name.Text == "encode":
+		return checker.encode(method, in)
 	case targetType.Kind == value.VolumeKind && (name.Text == "at" || name.Text == "of"):
 		checker.report(name.Start, name.End, ".%s finds cells by where they are in a space, and a volume has no shape: "+
 			"pick a volume's cells by index, as in fruit{3}", name.Text)
 		return value.NoType, false
-	case name.Text == "encode":
-		checker.report(name.Start, name.End, "encode is a method of an encoder, and encoders aren't built yet")
-		return value.NoType, false
 	case targetType.Kind == value.SpaceKind:
-		checker.report(name.Start, name.End, "a Space has no method called %s: so far it has .at(...) and .of(...)", name.Text)
+		checker.report(name.Start, name.End, "a Space has no method called %s: so far it has .at(...), .of(...) and .lay(...)", name.Text)
+		return value.NoType, false
+	case targetType.Kind == value.EncoderKind:
+		checker.report(name.Start, name.End, "an Encoder has no method called %s: so far it has .encode(...)", name.Text)
 		return value.NoType, false
 	default:
 		checker.report(name.Start, name.End, "%s has no methods", targetType.Describe())
@@ -197,9 +199,12 @@ func (checker *checker) method(method *syntax.Method, in *scope) (value.Type, bo
 	if !ok {
 		return value.NoType, false
 	}
-	if name.Text == "at" {
+	switch name.Text {
+	case "at":
 		ok = checker.coordinates(method, in, spaceName, known)
-	} else {
+	case "lay":
+		ok = checker.lay(method, in, spaceName, known)
+	default:
 		ok = checker.valueOf(method, in, spaceName, known)
 	}
 	if !ok {

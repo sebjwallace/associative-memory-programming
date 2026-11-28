@@ -104,6 +104,8 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 		return cells(expr, scope)
 	case *syntax.Method:
 		return method(expr, scope)
+	case *syntax.Index:
+		return index(expr, scope)
 	case *syntax.Field:
 		target, problem := Expr(expr.Target, scope)
 		if problem != nil {
@@ -121,33 +123,72 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 			return value.NewIntFromGo(target.Count()), nil
 		case *value.Palette:
 			return value.NewIntFromGo(target.Size()), nil
+		case value.List:
+			return value.NewIntFromGo(len(target.Items)), nil
+		case value.Encoding:
+			return value.NewText(target.Label), nil
+		case *value.Encoder:
+			return value.NewIntFromGo(target.Width()), nil
 		}
 		return nil, problemAt(expr, fmt.Sprintf("%s has no field called %s", target.Type(), expr.Name.Text))
 	}
 	return nil, problemAt(expr, "this expression can't be evaluated yet")
 }
 
+// cells works out braces after a name: cells picked from a volume or space,
+// by index or by encoding, or the encoding an encoder gives a label.
 func cells(expr *syntax.Cells, scope Scope) (value.Value, *source.Problem) {
-	volume, holds := scope.Values[expr.Volume.Text].(value.Holder)
-	if !holds {
-		return nil, problemAt(expr, fmt.Sprintf("%s is not a volume or space", expr.Volume.Text))
-	}
-	indexes := make([]value.Int, 0, len(expr.Elements))
-	for _, element := range expr.Elements {
-		index, problem := Expr(element, scope)
+	if encoder, isEncoder := scope.Values[expr.Volume.Text].(*value.Encoder); isEncoder {
+		label, problem := Expr(expr.Elements[0], scope)
 		if problem != nil {
 			return nil, problem
 		}
-		if _, outside := value.NewCellSet(volume, []value.Int{index.(value.Int)}); outside != nil {
-			return nil, problemAt(element, outside.Error())
+		encoding, failure := encoder.Label(label.(value.Text).String(), sourceOf(expr))
+		if failure != nil {
+			return nil, problemAt(expr.Elements[0], failure.Error())
 		}
-		indexes = append(indexes, index.(value.Int))
+		return encoding, nil
 	}
-	picked, problem := value.NewCellSet(volume, indexes)
-	if problem != nil {
-		return nil, problemAt(expr, problem.Error())
+	holder, holds := scope.Values[expr.Volume.Text].(value.Holder)
+	if !holds {
+		return nil, problemAt(expr, fmt.Sprintf("%s is not a volume or space", expr.Volume.Text))
 	}
-	return picked, nil
+	var indexes []value.Int
+	var encodings []value.Encoding
+	for _, element := range expr.Elements {
+		worked, problem := Expr(element, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		switch worked := worked.(type) {
+		case value.Int:
+			if _, outside := value.NewCellSet(holder, []value.Int{worked}); outside != nil {
+				return nil, problemAt(element, outside.Error())
+			}
+			indexes = append(indexes, worked)
+		case value.Encoding:
+			encodings = append(encodings, worked)
+		case value.List:
+			for _, item := range worked.Items {
+				encodings = append(encodings, item.(value.Encoding))
+			}
+		}
+		if _, failure := value.FromEncodings(holder, encodings); failure != nil {
+			return nil, problemAt(element, failure.Error())
+		}
+	}
+	picked, failure := value.NewCellSet(holder, indexes)
+	if failure != nil {
+		return nil, problemAt(expr, failure.Error())
+	}
+	fromEncodings, _ := value.FromEncodings(holder, encodings)
+	combined, _ := value.Binary(value.Add, picked, fromEncodings)
+	return combined, nil
+}
+
+// sourceOf gives the source of input encoded at an expression in the program.
+func sourceOf(expr syntax.Expr) value.Source {
+	return value.Source{Line: expr.Start().Line, Col: expr.Start().Col}
 }
 
 // volume makes Volume(size: ..., density: low to high), or with one density.
@@ -215,13 +256,13 @@ func density(spread syntax.Expr, scope Scope) (value.Value, value.Value, *source
 	return lowest, highest, nil
 }
 
-// method works out a method call: so far, space.at(x, y) and space.of(value).
+// method works out a method call: space.at(x, y), space.of(value) and
+// space.lay(encodings, x, y), and encoder.encode(text).
 func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
 	target, problem := Expr(expr.Target, scope)
 	if problem != nil {
 		return nil, problem
 	}
-	space := target.(*value.Space)
 	var arguments []value.Value
 	for _, argument := range expr.Arguments {
 		worked, problem := Expr(argument.Value, scope)
@@ -230,15 +271,28 @@ func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
 		}
 		arguments = append(arguments, worked)
 	}
-	var cells value.CellSet
-	var failure error
-	switch {
-	case expr.Name.Text == "at":
+	if encoder, isEncoder := target.(*value.Encoder); isEncoder {
+		encodings, failure := encoder.Encode(arguments[0].(value.Text).String(), sourceOf(expr))
+		if failure != nil {
+			return nil, problemAt(expr.Arguments[0].Value, failure.Error())
+		}
+		return encodings, nil
+	}
+	space := target.(*value.Space)
+	coordinatesFrom := func(values []value.Value) []value.Int {
 		var coordinates []value.Int
-		for _, coordinate := range arguments {
+		for _, coordinate := range values {
 			coordinates = append(coordinates, coordinate.(value.Int))
 		}
-		cells, failure = space.At(coordinates)
+		return coordinates
+	}
+	var cells value.CellSet
+	var failure error
+	switch expr.Name.Text {
+	case "at":
+		cells, failure = space.At(coordinatesFrom(arguments))
+	case "lay":
+		cells, failure = space.Lay(arguments[0].(value.List), coordinatesFrom(arguments[1:]))
 	default:
 		switch chosen := arguments[0].(type) {
 		case value.Int:
@@ -255,6 +309,23 @@ func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
 		return nil, problemAt(expr, failure.Error())
 	}
 	return cells, nil
+}
+
+// index works out apple_line[1]: one item of a list.
+func index(expr *syntax.Index, scope Scope) (value.Value, *source.Problem) {
+	list, problem := Expr(expr.Target, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	position, problem := Expr(expr.Position, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	item, failure := list.(value.List).At(position.(value.Int))
+	if failure != nil {
+		return nil, problemAt(expr.Position, failure.Error())
+	}
+	return item, nil
 }
 
 func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
@@ -285,6 +356,13 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 			return nil, problemAt(expr, failure.Error())
 		}
 		return palette, nil
+	case "Encoder":
+		encoder, failure := value.NewEncoder(arguments[0].(value.Text).String(), arguments[1].(value.Int),
+			arguments[2].(value.Text).String())
+		if failure != nil {
+			return nil, problemAt(expr, failure.Error())
+		}
+		return encoder, nil
 	}
 	function, known := scope.Functions[expr.Callee.Text]
 	if !known {

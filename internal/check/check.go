@@ -33,15 +33,16 @@ type Declaration struct {
 var ordinaryTypes = map[string]value.Type{
 	"Int": value.IntType, "Ratio": value.RatioType, "Text": value.TextType, "Bool": value.BoolType,
 	"Volume": value.VolumeType, "Space": value.SpaceType, "Palette": value.PaletteType,
+	"Encoder": value.EncoderType, "Encoding": value.EncodingType,
 }
 
 // laterTypes are AMP's types that are specified but not built yet.
 var laterTypes = map[string]string{
-	"List": "lists", "Encoder": "encoders", "Encoding": "encodings", "Assembly": "assemblies",
-	"Result": "results", "Heat": "heat", "HeatModel": "heat models", "Source": "sources",
+	"Assembly": "assemblies", "Result": "results", "Heat": "heat", "HeatModel": "heat models", "Source": "sources",
 }
 
-const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette or CellSet[volume or space]"
+const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette, Encoder, Encoding, " +
+	"CellSet[volume or space] or List[...]"
 
 // signature is what a call needs to know about a function.
 type signature struct {
@@ -348,8 +349,11 @@ func (checker *checker) body(function *syntax.Function) bool {
 
 func (checker *checker) typeExpr(typeExpr *syntax.TypeExpr, in *scope) (value.Type, bool) {
 	name := typeExpr.Name
-	if name.Text == "CellSet" {
+	switch name.Text {
+	case "CellSet":
 		return checker.cellSetType(typeExpr, in)
+	case "List":
+		return checker.listType(typeExpr, in)
 	}
 	if ordinary, known := ordinaryTypes[name.Text]; known {
 		if len(typeExpr.Parameters) > 0 {
@@ -440,6 +444,8 @@ func (checker *checker) expr(expr syntax.Expr, in *scope) (value.Type, bool) {
 		return checker.field(expr, in)
 	case *syntax.Method:
 		return checker.method(expr, in)
+	case *syntax.Index:
+		return checker.index(expr, in)
 	case *syntax.Range:
 		checker.reportAt(expr, "a range made with to can only be a volume's density, for now: "+
 			"AMP has no type for a range on its own yet")
@@ -487,6 +493,9 @@ func (checker *checker) name(name syntax.Token, in *scope) (value.Type, bool) {
 // cells checks fruit{3, 7}: the cells picked from a volume or space by index.
 func (checker *checker) cells(cells *syntax.Cells, in *scope) (value.Type, bool) {
 	holderType, ok := checker.name(cells.Volume, in)
+	if ok && holderType.Kind == value.EncoderKind {
+		return checker.label(cells, in)
+	}
 	if ok && !holderType.HoldsCells() {
 		checker.report(cells.Volume.Start, cells.Volume.End, "%s is %s, not a volume or space: { } picks cells from one",
 			cells.Volume.Text, holderType.Describe())
@@ -495,14 +504,26 @@ func (checker *checker) cells(cells *syntax.Cells, in *scope) (value.Type, bool)
 	count := in.visible[cells.Volume.Text].cellCount
 	for _, element := range cells.Elements {
 		if literal, isLiteral := element.(*syntax.Literal); isLiteral && literal.Token.Kind == syntax.TextLit {
-			checker.reportAt(element, "a cell is picked by its index, a bare number: picking cells by a label in quotes, "+
-				"as in fruit{words{\"red\"}}, comes with encoders, which aren't built yet")
+			checker.reportAt(element, "a label in quotes belongs to an encoder: ask the encoder for it, as in %s{words{%s}}",
+				cells.Volume.Text, literal.Token.Text)
 			ok = false
 			continue
 		}
 		elementType, elementOK := checker.expr(element, in)
+		if elementOK && (elementType == value.EncodingType || elementType == value.ListType(value.EncodingType)) {
+			if count > 0 {
+				if known, constant := checker.constant(element, in); constant {
+					if _, problem := value.FromEncodings(&sized{cells.Volume.Text, count}, encodingsOf(known)); problem != nil {
+						checker.reportAt(element, "%s", problem.Error())
+						elementOK = false
+					}
+				}
+			}
+			ok = ok && elementOK
+			continue
+		}
 		if elementOK && elementType != value.IntType {
-			checker.reportAt(element, "a cell is picked by its index, an Int, but this is %s", elementType.Describe())
+			checker.reportAt(element, "a cell is picked by its index, an Int, or by an encoding, but this is %s", elementType.Describe())
 			elementOK = false
 		}
 		if elementOK && count > 0 {
@@ -533,6 +554,12 @@ func (checker *checker) field(field *syntax.Field, in *scope) (value.Type, bool)
 		return value.IntType, true
 	case targetType.Kind == value.SpaceKind && name == "capacity":
 		return value.IntType, true
+	case targetType.Kind == value.ListKind && name == "size":
+		return value.IntType, true
+	case targetType.Kind == value.EncodingKind && name == "label":
+		return value.TextType, true
+	case targetType.Kind == value.EncoderKind && name == "width":
+		return value.IntType, true
 	case targetType.HoldsCells() && (name == "activity" || name == "heat"):
 		checker.report(field.Name.Start, field.Name.End, "%s reads a volume or space as it runs, and they don't run yet: "+
 			"activity and heat come with the engine", name)
@@ -562,6 +589,8 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		return checker.space(call, in)
 	case "Palette":
 		return checker.palette(call, in)
+	case "Encoder":
+		return checker.encoder(call, in)
 	}
 	found, known := checker.functions[callee.Text]
 	switch {
@@ -712,8 +741,35 @@ func isConstant(expr syntax.Expr, in *scope) bool {
 			}
 		}
 		return true
+	case *syntax.Cells:
+		// An encoder's label, words{"red"}, is constant when the encoder is.
+		// Cells of a volume or space never are: they belong to the substrate.
+		found := in.visible[expr.Volume.Text]
+		if !found.isConst || found.valueType.Kind != value.EncoderKind {
+			return false
+		}
+		for _, element := range expr.Elements {
+			if !isConstant(element, in) {
+				return false
+			}
+		}
+		return true
+	case *syntax.Method:
+		if !isConstant(expr.Target, in) {
+			return false
+		}
+		for _, argument := range expr.Arguments {
+			if !isConstant(argument.Value, in) {
+				return false
+			}
+		}
+		return true
+	case *syntax.Index:
+		return isConstant(expr.Target, in) && isConstant(expr.Position, in)
+	case *syntax.Field:
+		return isConstant(expr.Target, in)
 	case *syntax.Call:
-		if expr.Callee.Text != "Ratio" && expr.Callee.Text != "Palette" {
+		if expr.Callee.Text != "Ratio" && expr.Callee.Text != "Palette" && expr.Callee.Text != "Encoder" {
 			return false
 		}
 		for _, argument := range expr.Arguments {
@@ -777,4 +833,36 @@ func (checker *checker) findRepetition(functions []*syntax.Function) {
 			visit(function.Name.Text)
 		}
 	}
+}
+
+// sized stands in for a volume or space of a known number of cells, to check
+// encodings against it before running.
+type sized struct {
+	name  string
+	cells int
+}
+
+func (holder *sized) Type() value.Type   { return value.NoType }
+func (holder *sized) Show() string       { return holder.name }
+func (holder *sized) HolderName() string { return holder.name }
+func (holder *sized) CellCount() int     { return holder.cells }
+
+// encodingsOf gives the encodings an encoding or a list of them holds.
+func encodingsOf(known value.Value) []value.Encoding {
+	switch known := known.(type) {
+	case value.Encoding:
+		return []value.Encoding{known}
+	case value.List:
+		var encodings []value.Encoding
+		for _, item := range known.Items {
+			encodings = append(encodings, item.(value.Encoding))
+		}
+		return encodings
+	}
+	return nil
+}
+
+// evalConstant works out a constant expression with the constants known so far.
+func evalConstant(expr syntax.Expr, checker *checker) (value.Value, *source.Problem) {
+	return eval.Expr(expr, eval.Scope{Values: checker.constants})
 }

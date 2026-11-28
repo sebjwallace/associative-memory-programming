@@ -158,8 +158,8 @@ func TestCellSetTypeProblems(t *testing.T) {
 	expectProblem(t, "let apple_count: Int = 3\nlet apple: Int = apple_count{1}", source.Checking, 2, 18,
 		"apple_count is an Int, not a volume or space: { } picks cells from one")
 	expectProblem(t, "let apple: CellSet[fruit] = 1\n"+fruitVolume, source.Checking, 1, 20, "used before it is declared, on line 2")
-	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{"apple"}`, source.Checking, 2, 35, "comes with encoders")
-	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{2%}`, source.Checking, 2, 35, "an Int, but this is a Ratio")
+	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{"apple"}`, source.Checking, 2, 35, "a label in quotes belongs to an encoder: ask the encoder for it, as in fruit{words{\"apple\"}}")
+	expectProblem(t, fruitVolume+`let apple: CellSet[fruit] = fruit{2%}`, source.Checking, 2, 35, "an Int, or by an encoding, but this is a Ratio")
 	expectProblem(t, fruitVolume+"let busy: CellSet[fruit] = fruit.activity", source.Checking, 2, 34, "they don't run yet")
 	expectProblem(t, fruitVolume+"let colour: Int = fruit{1}.colour", source.Checking, 2, 28, "a CellSet has no field called colour")
 	expectProblem(t, fruitVolume+"let digits: Int = fruit.size.size", source.Checking, 2, 30, "Int values have no fields")

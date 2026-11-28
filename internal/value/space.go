@@ -156,6 +156,44 @@ func (space *Space) OfEntry(entry string) (CellSet, error) {
 	return space.Of(position)
 }
 
+// Lay lays a list of encodings into the space, one step to a point: the first
+// at the given coordinates, the next at the point after it along the first
+// dimension, and so on. Each encoding's indexes are the positions of the cells
+// it uses at its point, so an encoder whose labels match the space's palette
+// writes its text onto the page.
+func (space *Space) Lay(encodings List, coordinates []Int) (CellSet, error) {
+	start, problem := space.At(coordinates)
+	if problem != nil {
+		return CellSet{}, problem
+	}
+	first := (start.Indexes()[0]-1)/space.Capacity + 1 // the point the cells of start belong to
+	column := space.Coordinates(first)[0]
+	if steps := len(encodings.Items); column+steps-1 > space.Shape[0] {
+		return CellSet{}, fmt.Errorf("%d steps laid from %s along the first dimension (across) would run to %d, past %s's edge at %d",
+			steps, showCoordinates(coordinates), column+steps-1, space.Name, space.Shape[0])
+	}
+	cells := emptyCellSet(space)
+	for step, item := range encodings.Items {
+		encoding := item.(Encoding)
+		for _, index := range encoding.Indexes {
+			if index > space.Capacity {
+				return CellSet{}, fmt.Errorf("the encoding of %q uses index %d, but each point of %s holds %d cells",
+					encoding.Label, index, space.Name, space.Capacity)
+			}
+			cells.add(space.Cell(first+step, index))
+		}
+	}
+	return cells, nil
+}
+
+func showCoordinates(coordinates []Int) string {
+	parts := make([]string, len(coordinates))
+	for index, coordinate := range coordinates {
+		parts[index] = coordinate.Show()
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
+}
+
 // ValueError explains a position outside a space's capacity.
 func ValueError(position, space string, capacity int) error {
 	return fmt.Errorf("each point of %s holds %d cells, so a value's position is 1..%d, but this is %s",

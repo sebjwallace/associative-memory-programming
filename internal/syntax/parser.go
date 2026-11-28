@@ -237,7 +237,7 @@ func (parser *parser) typeExpr() *TypeExpr {
 //	adding                +  -  ^
 //	multiplying           *  /  &
 //	a leading -
-//	a field or method     apple.size, table.at(3, 2)
+//	a field, method, item apple.size, table.at(3, 2), apple_line[1]
 //	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, [12, 8], ( ... )
 //
 // & sits with * and ^ with +, as they do in Go.
@@ -306,10 +306,18 @@ func (parser *parser) unary() Expr {
 	return parser.postfix()
 }
 
-// postfix reads a value and any fields read from it: apple.size.
+// postfix reads a value and what follows it: fields and methods (apple.size,
+// words.encode(...)) and items of a list (apple_line[1]).
 func (parser *parser) postfix() Expr {
 	expr := parser.primary()
-	for parser.peek().Kind == Dot {
+	for parser.peek().Kind == Dot || parser.peek().Kind == LeftBracket {
+		if parser.peek().Kind == LeftBracket {
+			open := parser.advance()
+			position := parser.expression()
+			close := parser.expect(RightBracket, "expected ] after the position of the item")
+			expr = &Index{Target: expr, Open: open, Position: position, Close: close}
+			continue
+		}
 		dot := parser.advance()
 		name := parser.expect(Name, "expected the name of a field or method after the .")
 		if parser.peek().Kind == LeftParen {
@@ -423,8 +431,6 @@ func notYet(token Token) string {
 	switch {
 	case token.Kind == LeftBrace:
 		return ": { } picks cells from a volume, written straight after the volume's name, as in fruit{3, 7}"
-	case token.Kind == LeftBracket:
-		return ": picking an item from a list comes with List, which isn't built yet"
 	case token.Kind == Less:
 		return ": assemblies, written <...>, aren't built yet"
 	case token.Kind == Keyword && (token.Text == "write" || token.Text == "fixed" || token.Text == "using"):

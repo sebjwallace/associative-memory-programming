@@ -34,6 +34,22 @@ func NewCellSet(holder Holder, indexes []Int) (CellSet, error) {
 	return cells, nil
 }
 
+// FromEncodings turns encodings into a holder's cells: every index of every
+// encoding, all at once (chapter 6.3).
+func FromEncodings(holder Holder, encodings []Encoding) (CellSet, error) {
+	cells := emptyCellSet(holder)
+	for _, encoding := range encodings {
+		for _, index := range encoding.Indexes {
+			if index > holder.CellCount() {
+				return CellSet{}, fmt.Errorf("the encoding of %q uses index %d, but %s has %d cells",
+					encoding.Label, index, holder.HolderName(), holder.CellCount())
+			}
+			cells.add(index)
+		}
+	}
+	return cells, nil
+}
+
 // IndexError explains an index outside a volume or space, as in chapter 5.2.
 func IndexError(index, holder string, size int) error {
 	return fmt.Errorf("index %s is outside %s (1..%d)", index, holder, size)

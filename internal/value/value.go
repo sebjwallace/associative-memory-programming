@@ -21,11 +21,15 @@ const (
 	SpaceKind
 	PaletteKind
 	CellSetKind
+	EncoderKind
+	EncodingKind
+	ListKind
 )
 
 var kindNames = map[Kind]string{
 	IntKind: "Int", RatioKind: "Ratio", TextKind: "Text", BoolKind: "Bool",
 	VolumeKind: "Volume", SpaceKind: "Space", PaletteKind: "Palette", CellSetKind: "CellSet",
+	EncoderKind: "Encoder", EncodingKind: "Encoding", ListKind: "List",
 }
 
 // Type is a type a value can have. Types that belong to a volume, such as
@@ -33,19 +37,28 @@ var kindNames = map[Kind]string{
 // when their volumes are (chapter 3.3).
 type Type struct {
 	Kind   Kind
-	Volume string // the volume a CellSet belongs to
+	Volume string // the volume or space a CellSet belongs to, or a List's CellSets do
+	Of     Kind   // for a List, the kind of its items
 }
 
 var (
-	NoType      = Type{}
-	IntType     = Type{Kind: IntKind}
-	RatioType   = Type{Kind: RatioKind}
-	TextType    = Type{Kind: TextKind}
-	BoolType    = Type{Kind: BoolKind}
-	VolumeType  = Type{Kind: VolumeKind}
-	SpaceType   = Type{Kind: SpaceKind}
-	PaletteType = Type{Kind: PaletteKind}
+	NoType       = Type{}
+	IntType      = Type{Kind: IntKind}
+	RatioType    = Type{Kind: RatioKind}
+	TextType     = Type{Kind: TextKind}
+	BoolType     = Type{Kind: BoolKind}
+	VolumeType   = Type{Kind: VolumeKind}
+	SpaceType    = Type{Kind: SpaceKind}
+	PaletteType  = Type{Kind: PaletteKind}
+	EncoderType  = Type{Kind: EncoderKind}
+	EncodingType = Type{Kind: EncodingKind}
 )
+
+// ListType is the type of a list of items of a type: List[Encoding].
+func ListType(of Type) Type { return Type{Kind: ListKind, Of: of.Kind, Volume: of.Volume} }
+
+// Item gives the type of a list's items.
+func (valueType Type) Item() Type { return Type{Kind: valueType.Of, Volume: valueType.Volume} }
 
 // HoldsCells reports whether values of the type hold cells: volumes and spaces.
 func (valueType Type) HoldsCells() bool {
@@ -68,6 +81,8 @@ func (valueType Type) Describe() string {
 		return "an Int"
 	case CellSetKind:
 		return "a CellSet of " + valueType.Volume
+	case EncoderKind, EncodingKind:
+		return "an " + valueType.String()
 	}
 	return "a " + valueType.String()
 }
@@ -75,8 +90,11 @@ func (valueType Type) Describe() string {
 // Known reports whether the type was worked out.
 func (valueType Type) Known() bool { return valueType.Kind != NoKind }
 
-// String gives the type as it is written: Int, CellSet[fruit].
+// String gives the type as it is written: Int, CellSet[fruit], List[Encoding].
 func (valueType Type) String() string {
+	if valueType.Kind == ListKind {
+		return "List[" + valueType.Item().String() + "]"
+	}
 	name := kindNames[valueType.Kind]
 	if valueType.Volume != "" {
 		name += "[" + valueType.Volume + "]"

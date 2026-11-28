@@ -69,22 +69,27 @@ fn sized_volume(word_count: Int, words_active: Int, headroom: Int) -> Volume {
 
 let fruit_names: Volume = sized_volume(word_count: fruit_count, words_active: 1, headroom: 3)
 
+// ── Encoders ─────────────────────────────────────────────────────────────────
+// An encoder is the boundary with the outside world: it turns text into
+// encodings, one for each step of the input. Its labels are declared, so its
+// choices are visible: each label gets its own cells, in order, and the encoder
+// knows nothing of volumes (chapter 6).
+
+const words: Encoder = Encoder(split: "word", cells: 1, labels: "apple red sweet cherry sour lemon yellow")
+
+// An encoding carries its indexes, its label and where it came from.
+let apple_encoded: List[Encoding] = words.encode(apple_line)
+let first_word: Encoding = apple_encoded[1]
+let red_encoding: Encoding = words{"red"}
+
 // ── Cell sets ────────────────────────────────────────────────────────────────
-// A cell set is a set of cells in one volume, and nothing more. Until encoders
-// arrive, each word is given a cell of fruit by hand.
+// A cell set is a set of cells in one volume, and nothing more. A volume turns
+// encodings into its own cells: a whole line at once, or one label.
 
-const apple_word: Int = 1
-const red_word: Int = 2
-const sweet_word: Int = 3
-const cherry_word: Int = 4
-const sour_word: Int = 5
-const lemon_word: Int = 6
-const yellow_word: Int = 7
-
-let apple: CellSet[fruit] = fruit{apple_word, red_word, sweet_word}
-let cherry: CellSet[fruit] = fruit{cherry_word, red_word, sour_word}
-let lemon: CellSet[fruit] = fruit{lemon_word, yellow_word, sour_word}
-let red: CellSet[fruit] = fruit{red_word}
+let apple: CellSet[fruit] = fruit{apple_encoded}
+let cherry: CellSet[fruit] = fruit{words.encode(cherry_line)}
+let lemon: CellSet[fruit] = fruit{words.encode(lemon_line)}
+let red: CellSet[fruit] = fruit{red_encoding}
 
 // The operators are the ones for sets and bits.
 let apple_or_lemon: CellSet[fruit] = apple + lemon        // everything in either
@@ -105,9 +110,13 @@ fn shared_by(fruit: Volume, first: CellSet[fruit], second: CellSet[fruit]) -> Ce
 
 let sour_pair: CellSet[fruit] = shared_by(fruit, cherry, lemon)
 
-// In the larger volume, each name takes cells_per_word cells.
-let apple_name: CellSet[fruit_names] = fruit_names{1, 2, 3, 4}
-let lemon_name: CellSet[fruit_names] = fruit_names{797, 798, 799, 800}
+// The same encoding can be used with any volume. An encoder with more cells to a
+// label gives each name a wider code, here in the larger volume.
+let red_in_names: CellSet[fruit_names] = fruit_names{red_encoding}
+
+const names: Encoder = Encoder(split: "word", cells: cells_per_word, labels: "apple cherry lemon")
+let apple_name: CellSet[fruit_names] = fruit_names{names{"apple"}}
+let lemon_name: CellSet[fruit_names] = fruit_names{names{"lemon"}}
 let both_names: CellSet[fruit_names] = apple_name + lemon_name
 
 // ── Space ────────────────────────────────────────────────────────────────────
@@ -130,16 +139,22 @@ fn corner_of(space: Space) -> CellSet[space] {
 let table_corner: CellSet[table] = corner_of(table)
 
 // A page: each point holds a cell for every letter, and a palette says which
-// is which. At most one letter is active at a point, and none at rest.
-const letters: Palette = Palette("abcdefghijklmnopqrstuvwxyz ")
+// is which. At most one letter is active at a point, and none at rest. An
+// encoder with the same letters as labels writes text onto it.
+const alphabet: Text = "abcdefghijklmnopqrstuvwxyz "
+const letters: Palette = Palette(alphabet)
+const characters: Encoder = Encoder(split: "character", cells: 1, labels: alphabet)
 let page: Space = Space(shape: [16, 3], palette: letters, density: 0 to 1)
 
-// page.at gives the cells at a point, page.of the cell for a letter at every
-// point, and & puts them together: one letter at one point.
-let word_apple: CellSet[page] = page.at(1, 1) & page.of("a") + page.at(2, 1) & page.of("p") +
-   page.at(3, 1) & page.of("p") + page.at(4, 1) & page.of("l") + page.at(5, 1) & page.of("e")
-let word_red: CellSet[page] = page.at(3, 2) & page.of("r") + page.at(4, 2) & page.of("e") + page.at(5, 2) & page.of("d")
-let written: CellSet[page] = word_apple + word_red
+// page.lay lays encodings along a row, one letter to a point.
+let word_apple: CellSet[page] = page.lay(characters.encode("apple"), 1, 1)
+let word_red: CellSet[page] = page.lay(characters.encode("red"), 3, 2)
+let written: CellSet[page] = word_apple + word_red + page.lay(characters.encode("and sweet"), 1, 3)
+
+// page.at gives the cells at a point and page.of the cell for a letter at
+// every point: & puts them together, one letter at one point, by hand.
+let by_hand: CellSet[page] = page.at(1, 1) & page.of("a") + page.at(2, 1) & page.of("p")
+let starts_the_same: Bool = by_hand in word_apple
 let every_p: CellSet[page] = page.of("p")                  // a "p" at every point
 let crowded: CellSet[page] = written + page.at(1, 1) & page.of("b")   // two letters at one point: drawn as ◆
 
@@ -158,6 +173,6 @@ let cherry_in_bowl: CellSet[bowl] = bowl.at(3, 3, 2)
 let bowl_filled: CellSet[bowl] = bowl_bottom + cherry_in_bowl
 
 // ── Coming next ──────────────────────────────────────────────────────────────
-// Encoders (chapter 6): words{"red"} instead of a hand-picked cell, and
-// fruit{words.encode(apple_line)} for a whole line at once.
-// Then assemblies, and asking the volume what it knows.
+// Assemblies (chapter 7): writing structure into a volume, as in
+// let apple_fruit: Assembly[fruit] = write fruit <apple> fixed
+// Then asking the volume what it knows, and heat.
