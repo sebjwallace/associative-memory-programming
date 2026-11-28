@@ -36,6 +36,9 @@ type Shown struct {
 	Text    string
 	IsConst bool
 	Value   value.Value
+	// For a volume: the version of its structure at this point, so that it is
+	// shown as it was then, not as it became later.
+	Version int
 }
 
 // Frame is one function's values at a point: the top of the file, or a call.
@@ -71,7 +74,11 @@ type liveFrame struct {
 }
 
 func show(name string, shown value.Value, isConst bool) Shown {
-	return Shown{Name: name, Type: shown.Type().String(), Text: shown.Show(), IsConst: isConst, Value: shown}
+	snapshot := Shown{Name: name, Type: shown.Type().String(), Text: shown.Show(), IsConst: isConst, Value: shown}
+	if volume, isVolume := shown.(*value.Volume); isVolume {
+		snapshot.Version = volume.Version()
+	}
+	return snapshot
 }
 
 func (trace *Trace) push(function string, callLine int) {
@@ -85,12 +92,17 @@ func (trace *Trace) bind(name string, bound value.Value, isConst bool) {
 	frame.values = append(frame.values, show(name, bound, isConst))
 }
 
-// record adds a point, with a snapshot of every frame as it is now.
+// record adds a point, with a snapshot of every frame as it is now. A volume's
+// structure grows as the run goes on, so its version is taken afresh.
 func (trace *Trace) record(point Point) {
 	for _, frame := range trace.live {
-		point.Frames = append(point.Frames, Frame{
-			Function: frame.function, CallLine: frame.callLine, Values: append([]Shown(nil), frame.values...),
-		})
+		values := append([]Shown(nil), frame.values...)
+		for index := range values {
+			if volume, isVolume := values[index].Value.(*value.Volume); isVolume {
+				values[index].Version = volume.Version()
+			}
+		}
+		point.Frames = append(point.Frames, Frame{Function: frame.function, CallLine: frame.callLine, Values: values})
 	}
 	trace.Points = append(trace.Points, point)
 }

@@ -25,6 +25,10 @@ type Scope struct {
 	Functions Functions
 	Constants Values
 	trace     *Trace // records the run, when it is being debugged
+	// The function being run, and the line it was called from, so that what it
+	// writes records which function wrote it.
+	function string
+	callLine int
 }
 
 var operators = map[syntax.Kind]value.Operator{
@@ -106,6 +110,8 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 		return method(expr, scope)
 	case *syntax.Index:
 		return index(expr, scope)
+	case *syntax.Write:
+		return write(expr, scope)
 	case *syntax.Field:
 		target, problem := Expr(expr.Target, scope)
 		if problem != nil {
@@ -126,9 +132,22 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 		case value.List:
 			return value.NewIntFromGo(len(target.Items)), nil
 		case value.Encoding:
+			if expr.Name.Text == "source" {
+				return target.Source, nil
+			}
 			return value.NewText(target.Label), nil
 		case *value.Encoder:
 			return value.NewIntFromGo(target.Width()), nil
+		case *value.Assembly:
+			switch expr.Name.Text {
+			case "cells":
+				return target.Cells, nil
+			case "fixed":
+				return value.NewBool(target.Fixed), nil
+			case "source":
+				return target.Source, nil
+			}
+			return value.NewIntFromGo(target.Cells.Count()), nil
 		}
 		return nil, problemAt(expr, fmt.Sprintf("%s has no field called %s", target.Type(), expr.Name.Text))
 	}
@@ -375,7 +394,8 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 // only its parameters, its own lets and the program's constants. If it fails,
 // its frame stays in the trace, so the debugger shows where it was.
 func callFunction(function *syntax.Function, callLine int, arguments []value.Value, outer Scope) (value.Value, *source.Problem) {
-	inner := Scope{Values: Values{}, Functions: outer.Functions, Constants: outer.Constants, trace: outer.trace}
+	inner := Scope{Values: Values{}, Functions: outer.Functions, Constants: outer.Constants, trace: outer.trace,
+		function: function.Name.Text, callLine: callLine}
 	for name, constant := range outer.Constants {
 		inner.Values[name] = constant
 	}
@@ -452,4 +472,58 @@ func run(declarations []Binding, functions Functions, trace *Trace) ([]Binding, 
 		results = append(results, binding)
 	}
 	return results, nil
+}
+
+// write puts structure into a volume and gives the new assembly. What it binds
+// is every cell of every label, encoding and cell set between the brackets.
+func write(expr *syntax.Write, scope Scope) (value.Value, *source.Problem) {
+	volume := scope.Values[expr.Volume.Text].(*value.Volume)
+	var encoder *value.Encoder
+	if expr.Using != nil {
+		encoder = scope.Values[expr.Using.Text].(*value.Encoder)
+	}
+	cells, _ := value.FromEncodings(volume, nil)
+	for _, element := range expr.Elements {
+		var bound value.Value
+		if literal, isLabel := element.(*syntax.Literal); isLabel && literal.Token.Kind == syntax.TextLit {
+			encoding, failure := encoder.Label(literal.Token.Text[1:len(literal.Token.Text)-1], sourceOf(element))
+			if failure != nil {
+				return nil, problemAt(element, failure.Error())
+			}
+			bound = encoding
+		} else {
+			worked, problem := Expr(element, scope)
+			if problem != nil {
+				return nil, problem
+			}
+			bound = worked
+		}
+		if picked, isCells := bound.(value.CellSet); isCells {
+			joined, _ := value.Binary(value.Add, cells, picked)
+			cells = joined.(value.CellSet)
+			continue
+		}
+		var encodings []value.Encoding
+		switch bound := bound.(type) {
+		case value.Encoding:
+			encodings = []value.Encoding{bound}
+		case value.List:
+			for _, item := range bound.Items {
+				encodings = append(encodings, item.(value.Encoding))
+			}
+		}
+		encoded, failure := value.FromEncodings(volume, encodings)
+		if failure != nil {
+			return nil, problemAt(element, failure.Error())
+		}
+		joined, _ := value.Binary(value.Add, cells, encoded)
+		cells = joined.(value.CellSet)
+	}
+	source := value.Source{Line: expr.Start().Line, Col: expr.Start().Col, Written: true, Function: scope.function,
+		CallLine: scope.callLine}
+	assembly, failure := volume.Write(cells, expr.Fixed != nil, source)
+	if failure != nil {
+		return nil, problemAt(expr, failure.Error())
+	}
+	return assembly, nil
 }

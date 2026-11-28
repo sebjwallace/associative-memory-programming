@@ -206,7 +206,7 @@ func (editor *Editor) panelEntries() []entry {
 		}
 		for index := range frame.Values {
 			shown := frame.Values[index]
-			text := shown.Name + ": " + shown.Type + " = " + shown.Text
+			text := shown.Name + ": " + shown.Type + structureNote(shown.Version) + " = " + shown.Text
 			if shown.IsConst {
 				text = "const " + text
 			}
@@ -235,9 +235,9 @@ func (editor *Editor) panelLines(rows int) []string {
 	listRows := rows
 	var drawing []string
 	if selected.shown != nil {
-		if holder, cells := pictured(selected.shown.Value); holder != nil {
+		if drawn, drawable := pictured(selected.name, selected.shown.Value, selected.shown.Version); drawable {
 			listRows = max(3, min(len(entries), rows/3))
-			drawing = picture(selected.name, holder, cells, width-1, rows-listRows-1, editor.pictureLook, editor.layer)
+			drawing = picture(drawn, width-1, rows-listRows-1, editor.pictureLook, editor.layer)
 		}
 	}
 
@@ -325,8 +325,10 @@ func (editor *Editor) drawnSpace() *value.Space {
 	case editor.output != nil:
 		shown = editor.output.lines[editor.output.selected].shown
 	}
-	holder, _ := pictured(shown)
-	space, _ := holder.(*value.Space)
+	space, _ := shown.(*value.Space)
+	if cells, isCells := shown.(value.CellSet); isCells {
+		space, _ = cells.Holder().(*value.Space)
+	}
 	return space
 }
 

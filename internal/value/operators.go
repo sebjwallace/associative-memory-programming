@@ -58,7 +58,8 @@ func BinaryType(operator Operator, left, right Type) (Type, error) {
 			"compare their sizes or their cell sets", verb, operator)
 	case left.Kind == PaletteKind || right.Kind == PaletteKind:
 		return NoType, fmt.Errorf("can't %s palettes with %s", verb, operator)
-	case left.Kind == EncoderKind || left.Kind == EncodingKind || left.Kind == ListKind:
+	case left.Kind == EncoderKind || left.Kind == EncodingKind || left.Kind == ListKind || left.Kind == AssemblyKind ||
+		left.Kind == SourceKind:
 		return NoType, fmt.Errorf("can't %s %s values with %s: compare what they hold, such as an encoding's label",
 			verb, kindNames[left.Kind], operator)
 	}

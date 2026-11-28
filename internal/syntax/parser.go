@@ -238,7 +238,8 @@ func (parser *parser) typeExpr() *TypeExpr {
 //	multiplying           *  /  &
 //	a leading -
 //	a field, method, item apple.size, table.at(3, 2), apple_line[1]
-//	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, [12, 8], ( ... )
+//	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, [12, 8], ( ... ),
+//	                      write fruit <...>
 //
 // & sits with * and ^ with +, as they do in Go.
 
@@ -319,7 +320,13 @@ func (parser *parser) postfix() Expr {
 			continue
 		}
 		dot := parser.advance()
-		name := parser.expect(Name, "expected the name of a field or method after the .")
+		// Any word may name a field, keywords included: apple.fixed.
+		name := parser.peek()
+		if name.Kind != Name && name.Kind != Keyword {
+			parser.fail(name, "expected the name of a field or method after the ., but found "+describe(name))
+		}
+		parser.advance()
+		name.Kind = Name
 		if parser.peek().Kind == LeftParen {
 			parser.advance()
 			arguments := parser.arguments()
@@ -349,6 +356,10 @@ func (parser *parser) primary() Expr {
 			parser.fail(token, fmt.Sprintf("%s is a type, not a value: to make one, call it, as in %s(...)", token.Text, token.Text))
 		}
 		return &NameRef{Name: token}
+	case Keyword:
+		if token.Text == "write" {
+			return parser.write()
+		}
 	case LeftBracket:
 		list := &List{Open: parser.advance()}
 		for parser.peek().Kind != RightBracket {
@@ -370,6 +381,37 @@ func (parser *parser) primary() Expr {
 	}
 	parser.fail(token, "expected a value, but found "+describe(token)+notYet(token))
 	return nil
+}
+
+// write reads write fruit using words <"apple", "red"> fixed. Inside the
+// angle brackets, values are read without comparisons, so that > always ends
+// the assembly (chapter 2.6: the two readings of angle brackets never meet).
+func (parser *parser) write() Expr {
+	write := &Write{Keyword: parser.advance()}
+	write.Volume = parser.expect(Name, "expected the name of the volume to write into, after write")
+	if next := parser.peek(); next.Kind == Keyword && next.Text == "using" {
+		parser.advance()
+		encoder := parser.expect(Name, "expected the name of the encoder the labels come from, after using")
+		write.Using = &encoder
+	}
+	write.Open = parser.expect(Less, fmt.Sprintf("expected < and then what the assembly binds, as in write %s <\"apple\", \"red\">",
+		write.Volume.Text))
+	if parser.peek().Kind == Greater {
+		parser.fail(parser.peek(), "an assembly binds cells: put labels, encodings or a cell set between < and >")
+	}
+	for {
+		write.Elements = append(write.Elements, parser.additive())
+		if parser.peek().Kind != Comma {
+			break
+		}
+		parser.advance()
+	}
+	write.Close = parser.expect(Greater, "expected , or > in the assembly (comparisons can't be written inside one)")
+	if next := parser.peek(); next.Kind == Keyword && next.Text == "fixed" {
+		fixed := parser.advance()
+		write.Fixed = &fixed
+	}
+	return write
 }
 
 // cells reads the cells picked from a volume: fruit{3, 7}, or fruit{}.
@@ -432,9 +474,11 @@ func notYet(token Token) string {
 	case token.Kind == LeftBrace:
 		return ": { } picks cells from a volume, written straight after the volume's name, as in fruit{3, 7}"
 	case token.Kind == Less:
-		return ": assemblies, written <...>, aren't built yet"
-	case token.Kind == Keyword && (token.Text == "write" || token.Text == "fixed" || token.Text == "using"):
-		return fmt.Sprintf(": %s comes with assemblies, which aren't built yet", token.Text)
+		return ": an assembly is written with write, as in write fruit <...>"
+	case token.Kind == Keyword && token.Text == "fixed":
+		return ": fixed comes straight after an assembly's >, as in write fruit <...> fixed"
+	case token.Kind == Keyword && token.Text == "using":
+		return ": using names an encoder after write and its volume, as in write fruit using words <...>"
 	}
 	return ""
 }

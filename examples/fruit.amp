@@ -119,6 +119,30 @@ let apple_name: CellSet[fruit_names] = fruit_names{names{"apple"}}
 let lemon_name: CellSet[fruit_names] = fruit_names{names{"lemon"}}
 let both_names: CellSet[fruit_names] = apple_name + lemon_name
 
+// ── Assemblies ───────────────────────────────────────────────────────────────
+// Structure is written into a volume, and writing gives the new assembly: a
+// group of cells that, enough of it active, brings back the rest (chapter 7).
+// Structure is only ever added, and every assembly records where it came from.
+// fixed marks structure that can never be outcompeted: a rule that never bends.
+
+let apple_fruit: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed
+let cherry_fruit: Assembly[fruit] = write fruit using words <"cherry", "red", "sour">
+let lemon_fruit: Assembly[fruit] = write fruit <lemon>
+
+// Abstraction: what two assemblies share becomes a whole of its own.
+let red_things: Assembly[fruit] = write fruit <apple_fruit.cells & cherry_fruit.cells>
+
+// A function that writes says so: the volume it changes is marked mut. A
+// function without mut can only read, and writing there is refused.
+fn learn_shared(fruit: mut Volume, first: Assembly[fruit], second: Assembly[fruit]) -> Assembly[fruit] {
+   let shared: CellSet[fruit] = first.cells & second.cells
+   return write fruit <shared>
+}
+
+let sour_things: Assembly[fruit] = learn_shared(fruit, cherry_fruit, lemon_fruit)
+let apple_is_fixed: Bool = apple_fruit.fixed
+let sour_source: Source = sour_things.source
+
 // ── Space ────────────────────────────────────────────────────────────────────
 // Spatial memory is a type of its own: a Space has points laid out in a shape,
 // each holding the same number of cells (its capacity), and a density per
@@ -173,6 +197,5 @@ let cherry_in_bowl: CellSet[bowl] = bowl.at(3, 3, 2)
 let bowl_filled: CellSet[bowl] = bowl_bottom + cherry_in_bowl
 
 // ── Coming next ──────────────────────────────────────────────────────────────
-// Assemblies (chapter 7): writing structure into a volume, as in
-// let apple_fruit: Assembly[fruit] = write fruit <apple> fixed
-// Then asking the volume what it knows, and heat.
+// Asking the volume what it knows (chapter 8): complete(fruit, fruit{words{"red"}})
+// gives back apple and cherry, and holds the tie between them. Then heat.

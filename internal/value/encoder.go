@@ -123,18 +123,32 @@ func (encoder *Encoder) Show() string {
 		strings.Join(encoder.labels, joiner))
 }
 
-// Source is where something came from (chapter 6.2). Sources begin at the
-// encoder, the only part of a program that knows where its input came from.
+// Source is where something came from (chapter 6.2, and the system contract's
+// CON-9). Sources begin at the encoder, the only part of a program that knows
+// where its input came from; an assembly's source is where it was written.
 type Source struct {
-	Line  int // where in the program the input was encoded
+	Line  int // where in the program it happened
 	Col   int
-	Split string // "word" or "character", or "" for a label asked for by name
-	Step  int    // which step of the input, counted from 1
+	Split string // for an encoding: "word" or "character", or "" for a label asked for by name
+	Step  int    // for an encoding: which step of the input, counted from 1
+
+	// For an assembly: written by the program, and by which function, if any.
+	Written  bool
+	Function string
+	CallLine int
 }
 
-// Show gives a source in words: line 12, word 2.
+func (Source) Type() Type { return SourceType }
+
+// Show gives a source in words: line 12, word 2; written on line 30, in
+// learn_pair (called on line 41).
 func (source Source) Show() string {
-	if source.Split == "" {
+	switch {
+	case source.Written && source.Function != "":
+		return fmt.Sprintf("written on line %d, in %s (called on line %d)", source.Line, source.Function, source.CallLine)
+	case source.Written:
+		return fmt.Sprintf("written on line %d", source.Line)
+	case source.Split == "":
 		return fmt.Sprintf("line %d, by label", source.Line)
 	}
 	return fmt.Sprintf("line %d, %s %d", source.Line, source.Split, source.Step)

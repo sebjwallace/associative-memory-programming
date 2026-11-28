@@ -65,47 +65,82 @@ var (
 // numbers, so the index of any cell is easy to find from its row's first.
 var niceColumns = []int{4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256}
 
-// pictured gives what a value draws as: the volume or space, and the cell set
-// if it is one. Values that aren't drawn give nil.
-func pictured(shown value.Value) (value.Holder, *value.CellSet) {
+// drawing is what a picture shows: a volume or space, the cells marked in it,
+// and what to call them.
+type drawing struct {
+	title   string // the name of what is drawn
+	marks   string // what the marked cells are, for the legend: "apple", "its structure"
+	caption string // a line saying what is shown; empty to describe the cells
+	holder  value.Holder
+	cells   *value.CellSet // the cells marked, if any
+}
+
+// pictured gives what a value draws as, if it is drawn: a volume or space, a
+// cell set or an assembly. A volume is drawn with its structure as it was at
+// the version given: the cells its assemblies bind.
+func pictured(name string, shown value.Value, version int) (drawing, bool) {
 	switch shown := shown.(type) {
 	case *value.Volume:
-		return shown, nil
+		structure := shown.Structure(version)
+		if len(structure) == 0 {
+			return drawing{title: name, marks: name, holder: shown}, true
+		}
+		covered := structure[0].Cells
+		for _, assembly := range structure[1:] {
+			joined, _ := value.Binary(value.Add, covered, assembly.Cells)
+			covered = joined.(value.CellSet)
+		}
+		return drawing{title: name, marks: "its structure", holder: shown, cells: &covered,
+			caption: fmt.Sprintf("%s binding %d of its %d cells", counted(len(structure), "assembly", "assemblies"),
+				covered.Count(), shown.Size)}, true
 	case *value.Space:
-		return shown, nil
+		return drawing{title: name, marks: name, holder: shown}, true
 	case value.CellSet:
-		return shown.Holder(), &shown
+		return drawing{title: name, marks: name, holder: shown.Holder(), cells: &shown}, true
+	case *value.Assembly:
+		fixed := ""
+		if shown.Fixed {
+			fixed = ", fixed"
+		}
+		return drawing{title: name, marks: name, holder: shown.Volume(), cells: &shown.Cells,
+			caption: fmt.Sprintf("assembly %d of %s: %s%s, %s", shown.Number, shown.Volume().Name,
+				counted(shown.Cells.Count(), "cell", "cells"), fixed, shown.Source.Show())}, true
 	}
-	return nil, nil
+	return drawing{}, false
 }
 
 // picture draws a volume or space, and a cell set's cells in it, in at most
 // width columns and height rows: a title, a line saying what is shown, the
 // grid, a legend, and notes on how to read it. A three-dimensional space is
 // drawn one layer at a time; layer counts from 1.
-func picture(name string, holder value.Holder, cells *value.CellSet, width, height int, chosen look, layer int) []string {
-	lines := []string{pictureTitleStyle.Render(name), describeHolder(holder, cells)}
+func picture(drawn drawing, width, height int, chosen look, layer int) []string {
+	name, holder, cells := drawn.marks, drawn.holder, drawn.cells
+	caption := drawn.caption
+	if caption == "" {
+		caption = describeHolder(holder, cells)
+	}
+	lines := []string{pictureTitleStyle.Render(drawn.title), caption}
 	room := height - len(lines) - 3 // a legend and two lines of notes are kept for how to read the grid
 	if room < 1 || width < 8 {
 		return lines
 	}
-	var drawn []string
+	var grid []string
 	var legend string
 	var notes []string
 	switch holder := holder.(type) {
 	case *value.Volume:
 		layout := lineLayout(holder.Size, width, room, chosen, "a line of cells with no shape")
-		drawn, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil)
+		grid, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil)
 		notes = layout.notes
 	case *value.Space:
 		if holder.Capacity == 1 {
 			layout := spaceLayout(holder, width, room, chosen, layer, true)
-			drawn, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil)
+			grid, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil)
 			notes = layout.notes
 		} else {
 			layout := spaceLayout(holder, width, room, chosen, layer, false)
 			var crowded int
-			drawn, legend, crowded = layout.drawValues(holder, cells)
+			grid, legend, crowded = layout.drawValues(holder, cells)
 			notes = layout.notes
 			if crowded > 0 {
 				notes = append([]string{counted(crowded, "point holds", "points hold") +
@@ -114,7 +149,7 @@ func picture(name string, holder value.Holder, cells *value.CellSet, width, heig
 		}
 	}
 	notes = append(notes, "z to "+map[look]string{pixelLook: "enlarge", dotLook: "shrink"}[chosen])
-	lines = append(append(lines, drawn...), legend)
+	lines = append(append(lines, grid...), legend)
 	return append(lines, wrapNotes(notes, width, 2)...)
 }
 
@@ -142,7 +177,7 @@ func describeHolder(holder value.Holder, cells *value.CellSet) string {
 		if holder.Lowest.Cmp(holder.Highest) != 0 {
 			density += " to " + value.Percent(holder.Highest)
 		}
-		return fmt.Sprintf("%d cells, density %s: at most %d active at once", holder.Size, density, holder.MostActive())
+		return fmt.Sprintf("%s, density %s: at most %d active at once", counted(holder.Size, "cell", "cells"), density, holder.MostActive())
 	case *value.Space:
 		holds := fmt.Sprintf("%d cells each", holder.Capacity)
 		if holder.Capacity == 1 {

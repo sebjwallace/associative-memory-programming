@@ -33,21 +33,22 @@ type Declaration struct {
 var ordinaryTypes = map[string]value.Type{
 	"Int": value.IntType, "Ratio": value.RatioType, "Text": value.TextType, "Bool": value.BoolType,
 	"Volume": value.VolumeType, "Space": value.SpaceType, "Palette": value.PaletteType,
-	"Encoder": value.EncoderType, "Encoding": value.EncodingType,
+	"Encoder": value.EncoderType, "Encoding": value.EncodingType, "Source": value.SourceType,
 }
 
 // laterTypes are AMP's types that are specified but not built yet.
 var laterTypes = map[string]string{
-	"Assembly": "assemblies", "Result": "results", "Heat": "heat", "HeatModel": "heat models", "Source": "sources",
+	"Result": "results aren't", "Heat": "heat isn't", "HeatModel": "heat models aren't",
 }
 
-const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette, Encoder, Encoding, " +
-	"CellSet[volume or space] or List[...]"
+const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette, Encoder, Encoding, Source, " +
+	"CellSet[volume or space], Assembly[volume] or List[...]"
 
 // signature is what a call needs to know about a function.
 type signature struct {
 	function   *syntax.Function
 	parameters []value.Type // an unknown type marks a parameter with a problem
+	changes    []bool       // which parameters are marked mut: volumes the function may write to
 	result     value.Type   // unknown when the return type has a problem
 }
 
@@ -58,9 +59,14 @@ type named struct {
 	valueType value.Type // unknown when its declaration had a problem
 	what      string     // "a let", "a const", "a parameter"
 	// For a volume or space made from constants, what is known about it
-	// before running: its number of cells, and for a space, the space itself.
+	// before running: its number of cells, and the volume or space itself.
 	cellCount int
 	space     *value.Space
+	volume    *value.Volume
+	// For a volume: whether it may be written to here. At the top of the file
+	// a program owns its volumes; in a function, only a parameter marked mut,
+	// or a volume the function made itself.
+	writable bool
 }
 
 // scope is where an expression is checked: the top of the file, a function's
@@ -201,6 +207,7 @@ func (checker *checker) signature(function *syntax.Function) {
 			parameterType = value.NoType
 		}
 		found.parameters = append(found.parameters, parameterType)
+		found.changes = append(found.changes, parameter.Mut != nil)
 	}
 	if result, ok := checker.typeExpr(function.ReturnType, given); ok {
 		found.result = result
@@ -250,6 +257,14 @@ func (checker *checker) declaration(declaration *syntax.Declaration, in *scope) 
 
 	in.current = declaration
 	declaredType, typeOK := checker.typeExpr(declaration.Type, in)
+	if typeOK && declaration.IsConst() && (declaredType.HoldsCells() || declaredType.BelongsToHolder()) {
+		// Its value can't be known before running either, so there is no more to say about it.
+		in.current = nil
+		checker.report(declaration.Keyword.Start, declaration.Keyword.End, "%s is part of the substrate, which changes "+
+			"as the program runs, so %s can't be a const: declare it with let", declaredType.Describe(), name.Text)
+		in.visible[name.Text] = entry
+		return value.NoType, false
+	}
 	valueType, valueOK := checker.expr(declaration.Value, in)
 	in.current = nil
 	ok := typeOK && valueOK
@@ -260,11 +275,6 @@ func (checker *checker) declaration(declaration *syntax.Declaration, in *scope) 
 	}
 	if ok && declaredType.HoldsCells() {
 		ok = checker.holderDeclaration(declaration, in, &entry)
-	}
-	if typeOK && declaration.IsConst() && (declaredType.HoldsCells() || declaredType.Kind == value.CellSetKind) {
-		checker.report(declaration.Keyword.Start, declaration.Keyword.End, "volumes and spaces are part of the substrate, "+
-			"which changes as the program runs, so %s can't be a const: declare it with let", name.Text)
-		ok = false
 	}
 	if ok {
 		entry.valueType = declaredType
@@ -288,8 +298,10 @@ func (checker *checker) holderDeclaration(declaration *syntax.Declaration, in *s
 		if known, isKnown := checker.knownHolder(call, in); isKnown {
 			entry.cellCount = known.CellCount()
 			entry.space, _ = known.(*value.Space)
+			entry.volume, _ = known.(*value.Volume)
 		}
 	}
+	entry.writable = true // a volume made here, at the top of the file or in a function, may be written to here
 	return true
 }
 
@@ -313,7 +325,8 @@ func (checker *checker) body(function *syntax.Function) bool {
 			ok = false
 			continue
 		}
-		in.visible[parameter.Name.Text] = named{token: parameter.Name, valueType: found.parameters[index], what: "a parameter"}
+		in.visible[parameter.Name.Text] = named{token: parameter.Name, valueType: found.parameters[index], what: "a parameter",
+			writable: found.changes[index]}
 	}
 	for _, declaration := range function.Body {
 		if _, taken := in.everywhere[declaration.Name.Text]; !taken {
@@ -350,7 +363,7 @@ func (checker *checker) body(function *syntax.Function) bool {
 func (checker *checker) typeExpr(typeExpr *syntax.TypeExpr, in *scope) (value.Type, bool) {
 	name := typeExpr.Name
 	switch name.Text {
-	case "CellSet":
+	case "CellSet", "Assembly":
 		return checker.cellSetType(typeExpr, in)
 	case "List":
 		return checker.listType(typeExpr, in)
@@ -363,28 +376,40 @@ func (checker *checker) typeExpr(typeExpr *syntax.TypeExpr, in *scope) (value.Ty
 		return ordinary, true
 	}
 	if what, later := laterTypes[name.Text]; later {
-		checker.report(name.Start, name.End, "%s is part of AMP, but %s aren't built yet: %s", name.Text, what, typesSoFar)
+		checker.report(name.Start, name.End, "%s is part of AMP, but %s built yet: %s", name.Text, what, typesSoFar)
 		return value.NoType, false
 	}
 	checker.report(name.Start, name.End, "there is no type called %s: %s", name.Text, typesSoFar)
 	return value.NoType, false
 }
 
-// cellSetType reads CellSet[fruit], which must name a volume visible here.
+// cellSetType reads CellSet[fruit], which must name a volume or space visible
+// here, and Assembly[fruit], which must name a volume.
 func (checker *checker) cellSetType(typeExpr *syntax.TypeExpr, in *scope) (value.Type, bool) {
+	kind := typeExpr.Name.Text
 	if len(typeExpr.Parameters) != 1 {
-		checker.report(typeExpr.Start(), typeExpr.End(), "a CellSet belongs to one volume, written in brackets: CellSet[fruit]")
+		checker.report(typeExpr.Start(), typeExpr.End(), "a %s belongs to one volume, written in brackets: %s[fruit]", kind, kind)
 		return value.NoType, false
 	}
 	volume := typeExpr.Parameters[0]
 	found, visible := in.visible[volume.Text]
+	make := func(holder string) value.Type {
+		if kind == "Assembly" {
+			return value.AssemblyType(holder)
+		}
+		return value.CellSetType(holder)
+	}
 	switch {
+	case visible && kind == "Assembly" && found.valueType.Kind == value.SpaceKind:
+		checker.report(volume.Start, volume.End, "%s is a space, and spaces hold activity, not structure: assemblies are written "+
+			"into volumes (whether structure forms in spaces is an open question, chapter 13.11)", volume.Text)
 	case visible && found.valueType.HoldsCells():
-		return value.CellSetType(volume.Text), true
+		return make(volume.Text), true
 	case visible && !found.valueType.Known():
 		return value.NoType, false // its declaration had a problem, already reported
 	case visible:
-		checker.report(volume.Start, volume.End, "%s is %s, not a volume or space: a CellSet belongs to one", volume.Text, found.valueType.Describe())
+		checker.report(volume.Start, volume.End, "%s is %s, not a volume or space: a %s belongs to one", volume.Text,
+			found.valueType.Describe(), kind)
 	case in.function != nil && in.everywhere[volume.Text].Text == "" && checker.top.everywhere[volume.Text].Text != "":
 		checker.report(volume.Start, volume.End, "%s can only use the volumes and spaces it is given, but %s is at the top of the file: "+
 			"give it to %s as a parameter, as in (%s: Volume, ...)", in.function.Name.Text, volume.Text, in.function.Name.Text, volume.Text)
@@ -446,6 +471,8 @@ func (checker *checker) expr(expr syntax.Expr, in *scope) (value.Type, bool) {
 		return checker.method(expr, in)
 	case *syntax.Index:
 		return checker.index(expr, in)
+	case *syntax.Write:
+		return checker.write(expr, in)
 	case *syntax.Range:
 		checker.reportAt(expr, "a range made with to can only be a volume's density, for now: "+
 			"AMP has no type for a range on its own yet")
@@ -558,6 +585,17 @@ func (checker *checker) field(field *syntax.Field, in *scope) (value.Type, bool)
 		return value.IntType, true
 	case targetType.Kind == value.EncodingKind && name == "label":
 		return value.TextType, true
+	case (targetType.Kind == value.EncodingKind || targetType.Kind == value.AssemblyKind) && name == "source":
+		return value.SourceType, true
+	case targetType.Kind == value.AssemblyKind && name == "cells":
+		return value.CellSetType(targetType.Volume), true
+	case targetType.Kind == value.AssemblyKind && name == "fixed":
+		return value.BoolType, true
+	case targetType.Kind == value.AssemblyKind && name == "size":
+		return value.IntType, true
+	case targetType.Kind == value.AssemblyKind:
+		checker.report(field.Name.Start, field.Name.End, "an Assembly has no field called %s: so far it has cells, fixed, source and size", name)
+		return value.NoType, false
 	case targetType.Kind == value.EncoderKind && name == "width":
 		return value.IntType, true
 	case targetType.HoldsCells() && (name == "activity" || name == "heat"):
@@ -591,15 +629,19 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		return checker.palette(call, in)
 	case "Encoder":
 		return checker.encoder(call, in)
+	case "Assembly":
+		checker.reportAt(call, "an assembly is structure written into a volume, not a value made by calling: "+
+			"write it, as in write fruit using words <\"apple\", \"red\">")
+		return value.NoType, false
 	}
 	found, known := checker.functions[callee.Text]
 	switch {
 	case !known && laterTypes[callee.Text] != "":
-		checker.report(callee.Start, callee.End, "%s is part of AMP, but %s aren't built yet", callee.Text, laterTypes[callee.Text])
+		checker.report(callee.Start, callee.End, "%s is part of AMP, but %s built yet", callee.Text, laterTypes[callee.Text])
 		return value.NoType, false
 	case !known && callee.Kind == syntax.TypeName:
 		checker.report(callee.Start, callee.End, "there is no type called %s to make: so far there are Ratio(top, bottom), "+
-			"Volume(size:, density:), Space(shape:, capacity:, density:) and Palette(\"...\")", callee.Text)
+			"Volume(size:, density:), Space(shape:, capacity:, density:), Palette(\"...\") and Encoder(split:, cells:, labels:)", callee.Text)
 		return value.NoType, false
 	case !known:
 		checker.report(callee.Start, callee.End, "there is no function called %s", callee.Text)
@@ -633,11 +675,27 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		}
 	}
 	standIn := func(parameterType value.Type) (value.Type, bool) {
-		if parameterType.Kind != value.CellSetKind {
+		if !parameterType.BelongsToHolder() {
 			return parameterType, true
 		}
 		volume, known := given[parameterType.Volume]
-		return value.CellSetType(volume), known
+		parameterType.Volume = volume
+		return parameterType, known
+	}
+	// A volume given to a parameter marked mut is written to by the function,
+	// so it must be one that may be written to here.
+	for index, argument := range call.Arguments {
+		if index >= len(parameters) || !found.changes[index] {
+			continue
+		}
+		if reference, isName := unwrap(argument.Value).(*syntax.NameRef); isName {
+			if holder := in.visible[reference.Name.Text]; holder.valueType.HoldsCells() && !holder.writable {
+				checker.reportAt(argument.Value, "%s writes to %s (its parameter %s is marked mut), so %s must be one %s may write to: "+
+					"mark it mut in %s's parameters", callee.Text, reference.Name.Text, parameters[index].Name.Text,
+					reference.Name.Text, in.function.Name.Text, in.function.Name.Text)
+				ok = false
+			}
+		}
 	}
 
 	for index, argument := range call.Arguments {

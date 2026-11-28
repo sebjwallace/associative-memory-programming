@@ -55,7 +55,7 @@ func TestWrappedLinesPreferRoundSquareRows(t *testing.T) {
 
 func TestDotsMarkTheCellsOfASet(t *testing.T) {
 	fruit := testVolume(t, "fruit", 16)
-	text := strings.Join(picture("apple", fruit, testCells(t, fruit, 1, 2, 16), 40, 20, dotLook, 1), "\n")
+	text := strings.Join(picture(drawing{title: "apple", marks: "apple", holder: fruit, cells: testCells(t, fruit, 1, 2, 16)}, 40, 20, dotLook, 1), "\n")
 	for _, expected := range []string{"apple", "3 of 16 cells of fruit", "● in apple  · a cell", " 1 ● ● · · ", " 5 · · · · ",
 		"13 · · · ● ", "a line of cells with no shape, 4 to a row", "z to shrink"} {
 		if !strings.Contains(text, expected) {
@@ -66,7 +66,7 @@ func TestDotsMarkTheCellsOfASet(t *testing.T) {
 
 func TestPictureOfAVolumeSaysWhatItCanHold(t *testing.T) {
 	fruit := testVolume(t, "fruit", 16)
-	text := strings.Join(picture("fruit", fruit, nil, 40, 20, dotLook, 1), "\n")
+	text := strings.Join(picture(drawing{title: "fruit", marks: "fruit", holder: fruit, cells: nil}, 40, 20, dotLook, 1), "\n")
 	if !strings.Contains(text, "16 cells, density 50%: at most 8 active at once") || strings.Contains(text, "●") {
 		t.Errorf("a volume's picture should describe it and mark nothing:\n%s", text)
 	}
@@ -75,7 +75,7 @@ func TestPictureOfAVolumeSaysWhatItCanHold(t *testing.T) {
 func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 	// Tests run without colour, so each character's shape must carry the meaning.
 	names := testVolume(t, "names", 800)
-	text := strings.Join(picture("some", names, testCells(t, names, 1, 33, 34, 66), 50, 18, pixelLook, 1), "\n")
+	text := strings.Join(picture(drawing{title: "some", marks: "some", holder: names, cells: testCells(t, names, 1, 33, 34, 66)}, 50, 18, pixelLook, 1), "\n")
 	// 32 to a row: the first line holds cells 1–32 above 33–64, so cell 1 sits
 	// above 33 (both in), and 34 below 2 (lower only). The second line holds
 	// 65–96 above 97–128, so 66 is the upper half of its second column.
@@ -91,7 +91,7 @@ func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 
 func TestPicturesSayWhenNotAllCellsFit(t *testing.T) {
 	huge := testVolume(t, "huge", 100000)
-	text := strings.Join(picture("huge", huge, nil, 40, 10, pixelLook, 1), "\n")
+	text := strings.Join(picture(drawing{title: "huge", marks: "huge", holder: huge, cells: nil}, 40, 10, pixelLook, 1), "\n")
 	if !strings.Contains(text, "fit here") || !strings.Contains(text, "1–") {
 		t.Errorf("a volume too big to draw should say how much is shown:\n%s", text)
 	}

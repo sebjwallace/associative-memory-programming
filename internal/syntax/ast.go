@@ -137,6 +137,26 @@ type Method struct {
 	Close     Token
 }
 
+// Write puts structure into a volume and gives the new assembly:
+// write fruit using words <"apple", "red", "sweet"> fixed.
+type Write struct {
+	Keyword  Token // write
+	Volume   Token
+	Using    *Token // the encoder named for the labels, if one is
+	Open     Token  // <
+	Elements []Expr // what the assembly binds: labels, encodings, cell sets
+	Close    Token  // >
+	Fixed    *Token // fixed, if written
+}
+
+func (write *Write) Start() Pos { return write.Keyword.Start }
+func (write *Write) End() Pos {
+	if write.Fixed != nil {
+		return write.Fixed.End
+	}
+	return write.Close.End
+}
+
 // Index picks one item of a list, by its position counted from 1: apple_line[1].
 type Index struct {
 	Target   Expr

@@ -30,8 +30,8 @@ type outputLine struct {
 
 // drawable reports whether the line's value has a picture.
 func (line outputLine) drawable() bool {
-	holder, _ := pictured(line.shown)
-	return holder != nil
+	_, drawable := pictured(line.name, line.shown, currentVersion(line.shown))
+	return drawable
 }
 
 var (
@@ -67,7 +67,8 @@ func (editor *Editor) runText() *runOutput {
 	width := 0
 	var names []string
 	for _, binding := range bindings {
-		name := fmt.Sprintf("%s %s: %s", binding.Declaration.Keyword.Text, binding.Declaration.Name.Text, binding.Type)
+		name := fmt.Sprintf("%s %s: %s%s", binding.Declaration.Keyword.Text, binding.Declaration.Name.Text, binding.Type,
+			structureNote(currentVersion(binding.Value)))
 		names = append(names, name)
 		width = max(width, len(name))
 	}
@@ -169,8 +170,8 @@ func (editor *Editor) outputLines() []string {
 		}
 		listWidth = max(20, min(longest, editor.width/2))
 		selected := output.lines[output.selected]
-		holder, cells := pictured(selected.shown)
-		drawing = picture(selected.name, holder, cells, editor.width-listWidth-3, room, editor.pictureLook, editor.layer)
+		drawn, _ := pictured(selected.name, selected.shown, currentVersion(selected.shown))
+		drawing = picture(drawn, editor.width-listWidth-3, room, editor.pictureLook, editor.layer)
 	}
 
 	for row := 0; row < room; row++ {
@@ -206,4 +207,21 @@ func countOf(count int, thing string) string {
 		return "1 " + thing
 	}
 	return fmt.Sprintf("%d %ss", count, thing)
+}
+
+// currentVersion is the version of a volume's structure now, when a run has
+// finished; other values have none.
+func currentVersion(shown value.Value) int {
+	if volume, isVolume := shown.(*value.Volume); isVolume {
+		return volume.Version()
+	}
+	return 0
+}
+
+// structureNote says how much structure a volume held, beside its type.
+func structureNote(version int) string {
+	if version == 0 {
+		return ""
+	}
+	return " (" + counted(version, "assembly", "assemblies") + ")"
 }

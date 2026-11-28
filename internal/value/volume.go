@@ -15,11 +15,16 @@ const MaxCells = 1 << 24
 // geometry. A volume is not an ordinary value: it is part of the substrate,
 // and each one is itself. It takes the name of the let that holds it, which is
 // the name its cell sets are shown with.
+//
+// A volume holds structure: the assemblies written into it, in order. They
+// are only ever added to, so the structure at any earlier moment can always
+// be read back (Structure).
 type Volume struct {
-	Name    string
-	Size    int
-	Lowest  *big.Rat // where density normally rests
-	Highest *big.Rat // how far density may rise
+	Name      string
+	Size      int
+	Lowest    *big.Rat // where density normally rests
+	Highest   *big.Rat // how far density may rise
+	structure []*Assembly
 }
 
 // NewVolume makes a volume, or explains why one can't be made with these

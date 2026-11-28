@@ -59,6 +59,7 @@ type valueReport struct {
 	Points []heldReport  `json:"points,omitempty"` // for a cell set of a space: the points it holds values at
 	// For an encoding, or a list of them: each one's label, indexes and source.
 	Encodings []encodingReport `json:"encodings,omitempty"`
+	Assembly  *assemblyReport  `json:"assembly,omitempty"`
 }
 
 type volumeReport struct {
@@ -67,10 +68,42 @@ type volumeReport struct {
 	Lowest     string `json:"lowest_density"`
 	Highest    string `json:"highest_density"`
 	MostActive int    `json:"most_active"`
+	// Its structure as of this point: every assembly written so far, in order.
+	// Given with the volume itself, not with each of its cell sets.
+	Version   *int              `json:"version,omitempty"`
+	Structure *[]assemblyReport `json:"structure,omitempty"`
 }
 
-func describeVolume(volume *value.Volume) *volumeReport {
-	return &volumeReport{volume.Name, volume.Size, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
+type assemblyReport struct {
+	Number int          `json:"number"`
+	Cells  []int        `json:"cells"`
+	Fixed  bool         `json:"fixed"`
+	Source sourceReport `json:"source"`
+}
+
+// describeVolume describes a volume, with its structure as it was at a
+// version when version is 0 or more.
+func describeVolume(volume *value.Volume, version int) *volumeReport {
+	report := &volumeReport{Name: volume.Name, Size: volume.Size, Lowest: volume.Lowest.RatString(),
+		Highest: volume.Highest.RatString(), MostActive: volume.MostActive()}
+	if version < 0 {
+		return report
+	}
+	structure := []assemblyReport{}
+	for _, assembly := range volume.Structure(version) {
+		structure = append(structure, describeAssembly(assembly))
+	}
+	report.Version, report.Structure = &version, &structure
+	return report
+}
+
+func describeAssembly(assembly *value.Assembly) assemblyReport {
+	return assemblyReport{assembly.Number, append([]int{}, assembly.Cells.Indexes()...), assembly.Fixed, describeSource(assembly.Source)}
+}
+
+func describeSource(source value.Source) sourceReport {
+	return sourceReport{Line: source.Line, Col: source.Col, Split: source.Split, Step: source.Step, Written: source.Written,
+		Function: source.Function, CallLine: source.CallLine}
 }
 
 // spaceReport describes a space: its cells run point by point, and points run
@@ -96,11 +129,14 @@ type sourceReport struct {
 	Col   int    `json:"col"`
 	Split string `json:"split,omitempty"` // word or character; empty for a label asked for by name
 	Step  int    `json:"step,omitempty"`
+	// For an assembly: written by the program, and by which function, if any.
+	Written  bool   `json:"written,omitempty"`
+	Function string `json:"function,omitempty"`
+	CallLine int    `json:"call_line,omitempty"`
 }
 
 func describeEncoding(encoding value.Encoding) encodingReport {
-	source := encoding.Source
-	return encodingReport{encoding.Label, encoding.Indexes, sourceReport{source.Line, source.Col, source.Split, source.Step}}
+	return encodingReport{encoding.Label, encoding.Indexes, describeSource(encoding.Source)}
 }
 
 // heldReport is one point of a cell set of a space, and the values it holds:
@@ -178,7 +214,7 @@ func main() {
 			declaration := binding.Declaration
 			report := valueReport{Keyword: declaration.Keyword.Text, Name: declaration.Name.Text,
 				Type: binding.Type.String(), Value: binding.Value.Show(), Line: declaration.Name.Start.Line}
-			describeDrawable(&report, binding.Value)
+			describeDrawable(&report, binding.Value, -1)
 			values = append(values, report)
 		}
 		if values != nil {
@@ -227,12 +263,19 @@ func describeShown(shown eval.Shown) valueReport {
 	if shown.IsConst {
 		report.Keyword = "const"
 	}
-	describeDrawable(&report, shown.Value)
+	describeDrawable(&report, shown.Value, shown.Version)
 	return report
 }
 
-// describeDrawable adds what AMT would draw for a volume or a cell set.
-func describeDrawable(report *valueReport, shown value.Value) {
+// describeDrawable adds what AMT would draw for a value. A volume is described
+// with its structure at version, or as it is now when version is -1.
+func describeDrawable(report *valueReport, shown value.Value, version int) {
+	versionOf := func(volume *value.Volume) int {
+		if version < 0 {
+			return volume.Version()
+		}
+		return version
+	}
 	switch shown := shown.(type) {
 	case value.Encoding:
 		report.Encodings = []encodingReport{describeEncoding(shown)}
@@ -244,13 +287,16 @@ func describeDrawable(report *valueReport, shown value.Value) {
 			}
 		}
 	case *value.Volume:
-		report.Volume = describeVolume(shown)
+		report.Volume = describeVolume(shown, versionOf(shown))
+	case *value.Assembly:
+		assembly := describeAssembly(shown)
+		report.Assembly = &assembly
 	case *value.Space:
 		report.Space = describeSpace(shown)
 	case value.CellSet:
 		switch holder := shown.Holder().(type) {
 		case *value.Volume:
-			report.Volume = describeVolume(holder)
+			report.Volume = describeVolume(holder, -1)
 		case *value.Space:
 			report.Space = describeSpace(holder)
 			report.Points = describePoints(holder, shown)
