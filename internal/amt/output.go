@@ -100,6 +100,8 @@ func (editor *Editor) outputKey(key tea.KeyMsg) tea.Cmd {
 		editor.mode = normalMode
 	case "z":
 		editor.pictureLook = editor.pictureLook.other()
+	case "[", "]":
+		editor.changeLayer(key.String())
 	case ":":
 		editor.openLine(commandMode)
 	}
@@ -168,7 +170,7 @@ func (editor *Editor) outputLines() []string {
 		listWidth = max(20, min(longest, editor.width/2))
 		selected := output.lines[output.selected]
 		volume, cells := pictured(selected.shown)
-		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room, editor.pictureLook)
+		drawing = picture(selected.name, volume, cells, editor.width-listWidth-3, room, editor.pictureLook, editor.layer)
 	}
 
 	for row := 0; row < room; row++ {

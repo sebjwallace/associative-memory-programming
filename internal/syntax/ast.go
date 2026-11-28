@@ -128,6 +128,22 @@ type Field struct {
 	Name   Token
 }
 
+// Method calls a method of a value: table.at(3, 2).
+type Method struct {
+	Target    Expr
+	Dot       Token
+	Name      Token
+	Arguments []Argument
+	Close     Token
+}
+
+// List is values written in brackets: [12, 8].
+type List struct {
+	Open     Token
+	Elements []Expr
+	Close    Token
+}
+
 // Range is the range between two values, made with to: 2% to 10%.
 type Range struct {
 	Low  Expr
@@ -139,6 +155,10 @@ func (cells *Cells) Start() Pos     { return cells.Volume.Start }
 func (cells *Cells) End() Pos       { return cells.Close.End }
 func (field *Field) Start() Pos     { return field.Target.Start() }
 func (field *Field) End() Pos       { return field.Name.End }
+func (method *Method) Start() Pos   { return method.Target.Start() }
+func (method *Method) End() Pos     { return method.Close.End }
+func (list *List) Start() Pos       { return list.Open.Start }
+func (list *List) End() Pos         { return list.Close.End }
 func (spread *Range) Start() Pos    { return spread.Low.Start() }
 func (spread *Range) End() Pos      { return spread.High.End() }
 func (literal *Literal) Start() Pos { return literal.Token.Start }

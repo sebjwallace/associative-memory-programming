@@ -56,8 +56,10 @@ type named struct {
 	isConst   bool
 	valueType value.Type // unknown when its declaration had a problem
 	what      string     // "a let", "a const", "a parameter"
-	// For a volume made from constants: its size, known before running.
-	volumeSize int
+	// For a volume made from constants: its size and shape (nil for none),
+	// known before running.
+	volumeSize  int
+	volumeShape []int
 }
 
 // scope is where an expression is checked: the top of the file, a function's
@@ -282,7 +284,7 @@ func (checker *checker) volumeDeclaration(declaration *syntax.Declaration, in *s
 	}
 	if call, isCall := made.(*syntax.Call); isCall && call.Callee.Text == "Volume" {
 		if volume, known := checker.knownVolume(call, in); known {
-			entry.volumeSize = volume.Size
+			entry.volumeSize, entry.volumeShape = volume.Size, volume.Shape
 		}
 	}
 	return true
@@ -434,9 +436,15 @@ func (checker *checker) expr(expr syntax.Expr, in *scope) (value.Type, bool) {
 		return checker.cells(expr, in)
 	case *syntax.Field:
 		return checker.field(expr, in)
+	case *syntax.Method:
+		return checker.method(expr, in)
 	case *syntax.Range:
 		checker.reportAt(expr, "a range made with to can only be a volume's density, for now: "+
 			"AMP has no type for a range on its own yet")
+		return value.NoType, false
+	case *syntax.List:
+		checker.reportAt(expr, "a list in brackets can only be a volume's shape, for now, as in shape: [12, 8]: "+
+			"List isn't built yet")
 		return value.NoType, false
 	}
 	checker.reportAt(expr, "this expression can't be checked yet")
@@ -661,25 +669,28 @@ func (checker *checker) ratio(call *syntax.Call, in *scope) (value.Type, bool) {
 	return value.RatioType, ok
 }
 
-const volumeExample = "Volume(size: 64, density: 2% to 10%)"
+const volumeExample = "Volume(size: 64, density: 2% to 10%), or Volume(shape: [12, 8], density: 2% to 10%)"
 
-// volume checks Volume(size: 64, density: 2% to 10%). The density may also be
-// a single ratio, where it rests and rises no further.
+// volume checks Volume(size: 64, density: 2% to 10%), and the same with a
+// shape in place of the size: Volume(shape: [12, 8], ...). The density may
+// also be a single ratio, where it rests and rises no further.
 func (checker *checker) volume(call *syntax.Call, in *scope) (value.Type, bool) {
-	labels := []string{"size", "density"}
 	if len(call.Arguments) != 2 {
-		checker.reportAt(call, "Volume takes a size and a density, labelled, as in %s; this call gives %d",
+		checker.reportAt(call, "Volume takes a size or a shape, and a density, labelled, as in %s; this call gives %d",
 			volumeExample, len(call.Arguments))
 		return value.NoType, false
 	}
-	for index, argument := range call.Arguments {
-		if argument.Label == nil || argument.Label.Text != labels[index] {
-			checker.reportAt(argument.Value, "Volume's values are labelled, size then density, as in %s", volumeExample)
-			return value.NoType, false
-		}
+	first, second := call.Arguments[0].Label, call.Arguments[1].Label
+	if first == nil || (first.Text != "size" && first.Text != "shape") || second == nil || second.Text != "density" {
+		checker.reportAt(call, "Volume's values are labelled, a size or a shape and then a density, as in %s", volumeExample)
+		return value.NoType, false
 	}
 	ok := true
 	for index, argument := range call.Arguments {
+		if index == 0 && first.Text == "shape" {
+			ok = checker.shape(argument.Value, in) && ok
+			continue
+		}
 		if index == 0 {
 			sizeType, sizeOK := checker.expr(argument.Value, in)
 			if sizeOK && sizeType != value.IntType {
@@ -710,6 +721,91 @@ func (checker *checker) volume(call *syntax.Call, in *scope) (value.Type, bool) 
 	return value.VolumeType, ok
 }
 
+// shape checks a volume's shape: so many places along each dimension, as in
+// [12, 8].
+func (checker *checker) shape(shape syntax.Expr, in *scope) bool {
+	list, isList := shape.(*syntax.List)
+	if !isList || len(list.Elements) == 0 {
+		checker.reportAt(shape, "a volume's shape is the number of places along each dimension, in brackets, as in shape: [12, 8]")
+		return false
+	}
+	ok := true
+	for _, along := range list.Elements {
+		alongType, alongOK := checker.expr(along, in)
+		if alongOK && alongType != value.IntType {
+			checker.reportAt(along, "a shape counts places along each dimension, in Ints, but this is %s", alongType.Describe())
+			alongOK = false
+		}
+		ok = ok && alongOK
+	}
+	return ok
+}
+
+// method checks a method call on a value: so far, table.at(3, 2), the cell at
+// those coordinates of a shaped volume.
+func (checker *checker) method(method *syntax.Method, in *scope) (value.Type, bool) {
+	targetType, ok := checker.expr(method.Target, in)
+	if !ok {
+		return value.NoType, false
+	}
+	name := method.Name
+	switch {
+	case targetType.Kind == value.VolumeKind && name.Text == "at":
+	case name.Text == "encode":
+		checker.report(name.Start, name.End, "encode is a method of an encoder, and encoders aren't built yet")
+		return value.NoType, false
+	case targetType.Kind == value.VolumeKind:
+		checker.report(name.Start, name.End, "a Volume has no method called %s: so far it has .at(...), for a shaped volume", name.Text)
+		return value.NoType, false
+	default:
+		checker.report(name.Start, name.End, "%s has no methods", targetType.Describe())
+		return value.NoType, false
+	}
+
+	reference, isName := unwrap(method.Target).(*syntax.NameRef)
+	if !isName {
+		checker.reportAt(method.Target, "use .at on a volume by its name, so the cell set it gives has a volume to name")
+		return value.NoType, false
+	}
+	volume := reference.Name.Text
+	known := in.visible[volume]
+	if known.volumeSize > 0 && known.volumeShape == nil {
+		checker.report(name.Start, name.End, "%s has no shape, so its cells have no coordinates: make it with "+
+			"Volume(shape: [...], ...) to use .at, or pick cells by index, as in %s{3}", volume, volume)
+		return value.NoType, false
+	}
+	if known.volumeShape != nil && len(method.Arguments) != len(known.volumeShape) {
+		checker.reportAt(method, "%s has %d dimensions, so .at takes %d coordinates, but this gives %d", volume,
+			len(known.volumeShape), len(known.volumeShape), len(method.Arguments))
+		return value.NoType, false
+	}
+	for dimension, argument := range method.Arguments {
+		if argument.Label != nil {
+			checker.report(argument.Label.Start, argument.Label.End, "coordinates have no labels: write %s.at(3, 2)", volume)
+			ok = false
+		}
+		coordinateType, coordinateOK := checker.expr(argument.Value, in)
+		if coordinateOK && coordinateType != value.IntType {
+			checker.reportAt(argument.Value, "a coordinate is a place along a dimension, an Int, but this is %s", coordinateType.Describe())
+			coordinateOK = false
+		}
+		if coordinateOK && known.volumeShape != nil {
+			if coordinate, constant := checker.constant(argument.Value, in); constant {
+				place := coordinate.(value.Int)
+				if place.Compare(1) < 0 || place.Compare(known.volumeShape[dimension]) > 0 {
+					checker.reportAt(argument.Value, "%s", value.CoordinateError(place.Show(), volume, dimension, known.volumeShape).Error())
+					coordinateOK = false
+				}
+			}
+		}
+		ok = ok && coordinateOK
+	}
+	if !ok {
+		return value.NoType, false
+	}
+	return value.CellSetType(volume), true
+}
+
 // densityEnds gives the ends of a density: both ends of a range, or the one
 // ratio when it is a single value.
 func densityEnds(density syntax.Expr) []syntax.Expr {
@@ -727,14 +823,31 @@ func (checker *checker) knownVolume(call *syntax.Call, in *scope) (*value.Volume
 	if len(call.Arguments) != 2 {
 		return nil, false
 	}
-	size, sizeKnown := checker.constant(call.Arguments[0].Value, in)
 	ends := densityEnds(call.Arguments[1].Value)
 	lowest, lowestKnown := checker.constant(ends[0], in)
 	highest, highestKnown := checker.constant(ends[len(ends)-1], in)
-	if !sizeKnown || !lowestKnown || !highestKnown {
+	if !lowestKnown || !highestKnown {
 		return nil, false
 	}
-	volume, problem := value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
+	var volume *value.Volume
+	var problem error
+	if list, isShape := call.Arguments[0].Value.(*syntax.List); isShape && call.Arguments[0].Label.Text == "shape" {
+		var shape []value.Int
+		for _, along := range list.Elements {
+			known, isKnown := checker.constant(along, in)
+			if !isKnown {
+				return nil, false
+			}
+			shape = append(shape, known.(value.Int))
+		}
+		volume, problem = value.NewShapedVolume(shape, lowest.(value.Ratio), highest.(value.Ratio))
+	} else {
+		size, sizeKnown := checker.constant(call.Arguments[0].Value, in)
+		if !sizeKnown {
+			return nil, false
+		}
+		volume, problem = value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
+	}
 	if problem != nil {
 		checker.volumeProblem = problem
 		return nil, false

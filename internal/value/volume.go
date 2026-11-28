@@ -16,9 +16,16 @@ const MaxVolumeSize = 1 << 24
 // (chapter 5.1). A volume is not an ordinary value: it is part of the
 // substrate, and each one is itself. It takes the name of the let that holds
 // it, which is the name its cell sets are shown with.
+//
+// A volume may have a shape instead of just a size (chapter 13.3): a number
+// of places along each dimension, one cell to a place. Its cells can then be
+// found by coordinates as well as by index, counted from 1. Indexes run along
+// the first dimension first: in a shape of [12, 8], index 13 is at (1, 2).
+// A shape is geometry and nothing more: which places are where.
 type Volume struct {
 	Name    string
 	Size    int
+	Shape   []int    // places along each dimension; nil for a volume with only a size
 	Lowest  *big.Rat // where density normally rests
 	Highest *big.Rat // how far density may rise
 }
@@ -58,15 +65,92 @@ func (volume *Volume) checkDensity() error {
 	return nil
 }
 
+// NewShapedVolume makes a volume with a shape: so many places along each
+// dimension, one cell to a place.
+func NewShapedVolume(shape []Int, lowest, highest Ratio) (*Volume, error) {
+	if len(shape) == 0 {
+		return nil, fmt.Errorf("a shape needs at least one dimension, as in [12, 8]")
+	}
+	size := big.NewInt(1)
+	places := make([]int, len(shape))
+	for dimension, along := range shape {
+		if along.number.Sign() <= 0 {
+			return nil, fmt.Errorf("a shape needs at least 1 place along each dimension, but it has %s %s",
+				along.Show(), DimensionName(dimension, len(shape)))
+		}
+		size.Mul(size, along.number)
+		if size.Cmp(big.NewInt(MaxVolumeSize)) > 0 {
+			return nil, fmt.Errorf("a volume can have at most %d cells for now, but this shape has more", MaxVolumeSize)
+		}
+		places[dimension] = int(along.number.Int64())
+	}
+	volume, problem := NewVolume(Int{size}, lowest, highest)
+	if problem != nil {
+		return nil, problem
+	}
+	volume.Shape = places
+	return volume, nil
+}
+
+// DimensionName names a dimension, counted from 0, as it is drawn: across,
+// down and deep for the first three.
+func DimensionName(dimension, dimensions int) string {
+	if dimensions <= 3 {
+		return [...]string{"across", "down", "deep"}[dimension]
+	}
+	return fmt.Sprintf("along dimension %d", dimension+1)
+}
+
+// At gives the one cell at the given coordinates, counted from 1.
+func (volume *Volume) At(coordinates []Int) (CellSet, error) {
+	if volume.Shape == nil {
+		return CellSet{}, fmt.Errorf("%s has no shape, so its cells have no coordinates: "+
+			"make it with Volume(shape: [...], ...) to use .at, or pick cells by index, as in %s{3}", volume.Name, volume.Name)
+	}
+	if len(coordinates) != len(volume.Shape) {
+		return CellSet{}, fmt.Errorf("%s has %d dimensions, so .at takes %d coordinates, but was given %d",
+			volume.Name, len(volume.Shape), len(volume.Shape), len(coordinates))
+	}
+	index, stride := 0, 1
+	for dimension, coordinate := range coordinates {
+		along := volume.Shape[dimension]
+		if !coordinate.number.IsInt64() || coordinate.number.Int64() < 1 || coordinate.number.Int64() > int64(along) {
+			return CellSet{}, CoordinateError(coordinate.Show(), volume.Name, dimension, volume.Shape)
+		}
+		index += (int(coordinate.number.Int64()) - 1) * stride
+		stride *= along
+	}
+	return NewCellSet(volume, []Int{NewIntFromGo(index + 1)})
+}
+
+// CoordinateError explains a coordinate outside a shape.
+func CoordinateError(coordinate, volume string, dimension int, shape []int) error {
+	return fmt.Errorf("coordinate %s is outside %s, which runs 1..%d %s", coordinate, volume, shape[dimension],
+		DimensionName(dimension, len(shape)))
+}
+
 func (*Volume) Type() Type { return VolumeType }
 
-// Show gives the volume as it would be made: Volume(size: 64, density: 2% to 10%).
+// Show gives the volume as it would be made: Volume(size: 64, density: 2% to
+// 10%), or Volume(shape: [12, 8], ...).
 func (volume *Volume) Show() string {
 	density := Percent(volume.Lowest)
 	if volume.Lowest.Cmp(volume.Highest) != 0 {
 		density += " to " + Percent(volume.Highest)
 	}
+	if volume.Shape != nil {
+		return fmt.Sprintf("Volume(shape: %s, density: %s)", ShowShape(volume.Shape), density)
+	}
 	return fmt.Sprintf("Volume(size: %d, density: %s)", volume.Size, density)
+}
+
+// ShowShape gives a shape as it is written: [12, 8].
+func ShowShape(shape []int) string {
+	var parts []string
+	for _, along := range shape {
+		parts = append(parts, fmt.Sprint(along))
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // MostActive is how many cells may be active at once at the highest density,

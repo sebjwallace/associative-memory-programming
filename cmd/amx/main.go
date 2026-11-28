@@ -60,13 +60,14 @@ type valueReport struct {
 type volumeReport struct {
 	Name       string `json:"name"`
 	Size       int    `json:"size"`
+	Shape      []int  `json:"shape,omitempty"` // places along each dimension; cells run along the first fastest
 	Lowest     string `json:"lowest_density"`
 	Highest    string `json:"highest_density"`
 	MostActive int    `json:"most_active"`
 }
 
 func describeVolume(volume *value.Volume) *volumeReport {
-	return &volumeReport{volume.Name, volume.Size, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
+	return &volumeReport{volume.Name, volume.Size, volume.Shape, volume.Lowest.RatString(), volume.Highest.RatString(), volume.MostActive()}
 }
 
 const usage = "usage: amx tokens|check|run|trace <file.amp>"

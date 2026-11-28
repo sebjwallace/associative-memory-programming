@@ -1,6 +1,7 @@
 package amt
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -177,3 +178,22 @@ func TestCommandsFromDebugModeReturnToIt(t *testing.T) {
 		t.Errorf(":close should stop debugging")
 	}
 }
+
+func TestTheDebuggedLineIsKeptAwayFromTheEdge(t *testing.T) {
+	var text strings.Builder
+	for index := 1; index <= 60; index++ {
+		fmt.Fprintf(&text, "let apple_%d: Int = 1\n", index)
+	}
+	editor := openEditor(t, text.String())
+	editor.Update(windowSize(120, 30))
+	press(editor, ":debug", "<enter>")
+	for step := 0; step < 40; step++ {
+		press(editor, "n")
+		rows := editor.textRows()
+		if editor.line < editor.topLine || editor.line >= editor.topLine+rows-2 {
+			t.Fatalf("step %d: line %d is too near the edge of the text shown (lines %d to %d)", step, editor.line+1,
+				editor.topLine+1, editor.topLine+rows)
+		}
+	}
+}
+

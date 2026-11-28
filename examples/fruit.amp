@@ -1,6 +1,8 @@
 // fruit.amp: one program that grows as AMP does.
 // Everything here runs today: open it in AMT and type :run to see every value,
 // then press tab and move with j and k: volumes and cell sets are drawn.
+// Or type :debug to step through it a line at a time (n next, s into a call,
+// N back), with every value beside the text.
 // As each part of the language is built, this file gains the lines that use it.
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -107,6 +109,30 @@ let sour_pair: CellSet[fruit] = shared_by(fruit, cherry, lemon)
 let apple_name: CellSet[fruit_names] = fruit_names{1, 2, 3, 4}
 let lemon_name: CellSet[fruit_names] = fruit_names{797, 798, 799, 800}
 let both_names: CellSet[fruit_names] = apple_name + lemon_name
+
+// ── Space ────────────────────────────────────────────────────────────────────
+// A volume can have a shape instead of a size: places along each dimension,
+// one cell to a place, counted from 1. Its cells can then be found by where
+// they are. A shape is geometry and nothing more (chapter 13).
+
+let table: Volume = Volume(shape: [16, 8], density: 2% to 10%)
+
+let apple_drawn: CellSet[table] = table.at(4, 3) + table.at(5, 3) + table.at(4, 4) + table.at(5, 4)
+let stalk: CellSet[table] = table.at(5, 2)
+let lemon_drawn: CellSet[table] = table.at(11, 5) + table.at(12, 5) + table.at(13, 5) + table.at(12, 6)
+let on_the_table: CellSet[table] = apple_drawn + stalk + lemon_drawn
+
+fn corner_of(space: Volume) -> CellSet[space] {
+   return space.at(1, 1)
+}
+
+let table_corner: CellSet[table] = corner_of(table)
+
+// Three dimensions are drawn one layer at a time: [ and ] move between them.
+let bowl: Volume = Volume(shape: [6, 6, 3], density: 2% to 10%)
+let bowl_bottom: CellSet[bowl] = bowl.at(3, 3, 1) + bowl.at(4, 3, 1) + bowl.at(3, 4, 1) + bowl.at(4, 4, 1)
+let cherry_in_bowl: CellSet[bowl] = bowl.at(3, 3, 2)
+let bowl_filled: CellSet[bowl] = bowl_bottom + cherry_in_bowl
 
 // ── Coming next ──────────────────────────────────────────────────────────────
 // Encoders (chapter 6): words{"red"} instead of a hand-picked cell, and

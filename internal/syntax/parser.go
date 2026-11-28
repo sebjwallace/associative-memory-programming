@@ -237,8 +237,8 @@ func (parser *parser) typeExpr() *TypeExpr {
 //	adding                +  -  ^
 //	multiplying           *  /  &
 //	a leading -
-//	a field               apple.size
-//	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, ( ... )
+//	a field or method     apple.size, table.at(3, 2)
+//	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, [12, 8], ( ... )
 //
 // & sits with * and ^ with +, as they do in Go.
 
@@ -311,10 +311,13 @@ func (parser *parser) postfix() Expr {
 	expr := parser.primary()
 	for parser.peek().Kind == Dot {
 		dot := parser.advance()
-		name := parser.expect(Name, "expected the name of a field after the .")
+		name := parser.expect(Name, "expected the name of a field or method after the .")
 		if parser.peek().Kind == LeftParen {
-			parser.fail(name, fmt.Sprintf("%s(...) calls a method, and methods (such as words.encode) come with encoders, "+
-				"which aren't built yet", name.Text))
+			parser.advance()
+			arguments := parser.arguments()
+			close := parser.expect(RightParen, fmt.Sprintf("expected , or ) in the call to .%s", name.Text))
+			expr = &Method{Target: expr, Dot: dot, Name: name, Arguments: arguments, Close: close}
+			continue
 		}
 		expr = &Field{Target: expr, Dot: dot, Name: name}
 	}
@@ -338,6 +341,17 @@ func (parser *parser) primary() Expr {
 			parser.fail(token, fmt.Sprintf("%s is a type, not a value: to make one, call it, as in %s(...)", token.Text, token.Text))
 		}
 		return &NameRef{Name: token}
+	case LeftBracket:
+		list := &List{Open: parser.advance()}
+		for parser.peek().Kind != RightBracket {
+			list.Elements = append(list.Elements, parser.expression())
+			if parser.peek().Kind != Comma {
+				break
+			}
+			parser.advance()
+		}
+		list.Close = parser.expect(RightBracket, "expected , or ] in the list")
+		return list
 	case LeftParen:
 		open := parser.advance()
 		inner := parser.expression()
@@ -366,7 +380,15 @@ func (parser *parser) cells(volume Token) Expr {
 
 func (parser *parser) call(callee Token) Expr {
 	parser.advance() // the (
-	call := &Call{Callee: callee}
+	call := &Call{Callee: callee, Arguments: parser.arguments()}
+	call.Close = parser.expect(RightParen, fmt.Sprintf("expected , or ) in the call to %s", callee.Text))
+	return call
+}
+
+// arguments reads the values passed in a call, up to its closing ), each
+// with its label if it has one.
+func (parser *parser) arguments() []Argument {
+	var arguments []Argument
 	for parser.peek().Kind != RightParen {
 		var argument Argument
 		if parser.peek().Kind == Name && parser.tokens[parser.current+1].Kind == Colon {
@@ -375,14 +397,13 @@ func (parser *parser) call(callee Token) Expr {
 			parser.advance() // the :
 		}
 		argument.Value = parser.expression()
-		call.Arguments = append(call.Arguments, argument)
+		arguments = append(arguments, argument)
 		if parser.peek().Kind != Comma {
 			break
 		}
 		parser.advance()
 	}
-	call.Close = parser.expect(RightParen, fmt.Sprintf("expected , or ) in the call to %s", callee.Text))
-	return call
+	return arguments
 }
 
 // describe names a token for a message: the end of the file, or the text itself.

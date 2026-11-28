@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sebjwallace/associative-memory-programming/internal/eval"
+	"github.com/sebjwallace/associative-memory-programming/internal/value"
 )
 
 // Debugging steps through a run, line by line, forwards and backwards. The
@@ -66,6 +67,12 @@ func (editor *Editor) moveTo(at int) {
 	debug.at = at
 	point := editor.point()
 	editor.line, editor.col = point.Line-1, 0
+	// Keep some of what comes next in view: when the line is near the edge
+	// of the text, or off it, bring it a third of the way down.
+	rows := editor.textRows()
+	if margin := min(3, rows/4); editor.line < editor.topLine+margin || editor.line >= editor.topLine+rows-margin {
+		editor.topLine = max(0, editor.line-rows/3)
+	}
 	debug.selected = 0
 	for index, line := range editor.panelEntries() {
 		if line.current {
@@ -114,6 +121,8 @@ func (editor *Editor) debugKey(key tea.KeyMsg) tea.Cmd {
 		editor.debug.selected = nextValue(entries, editor.debug.selected, -1)
 	case "z":
 		editor.pictureLook = editor.pictureLook.other()
+	case "[", "]":
+		editor.changeLayer(key.String())
 	case ":":
 		editor.openLine(commandMode)
 	case "q", "esc", "ctrl+c":
@@ -228,7 +237,7 @@ func (editor *Editor) panelLines(rows int) []string {
 	if selected.shown != nil {
 		if volume, cells := pictured(selected.shown.Value); volume != nil {
 			listRows = max(3, min(len(entries), rows/3))
-			drawing = picture(selected.name, volume, cells, width-1, rows-listRows-1, editor.pictureLook)
+			drawing = picture(selected.name, volume, cells, width-1, rows-listRows-1, editor.pictureLook, editor.layer)
 		}
 	}
 
@@ -303,4 +312,35 @@ func (editor *Editor) debugMessage() string {
 			countOf(len(point.Frames[0].Values), "value"))
 	}
 	return ""
+}
+
+// drawnVolume is the volume of the value drawn now, if one is.
+func (editor *Editor) drawnVolume() *value.Volume {
+	switch {
+	case editor.debug != nil:
+		if selected := editor.panelEntries()[editor.debug.selected]; selected.shown != nil {
+			volume, _ := pictured(selected.shown.Value)
+			return volume
+		}
+	case editor.output != nil:
+		volume, _ := pictured(editor.output.lines[editor.output.selected].shown)
+		return volume
+	}
+	return nil
+}
+
+// changeLayer moves the layer drawn of a three-dimensional volume: [ to the
+// one before, ] to the one after.
+func (editor *Editor) changeLayer(key string) {
+	volume := editor.drawnVolume()
+	if volume == nil || len(volume.Shape) != 3 {
+		editor.message = "[ and ] move through the layers of a volume with three dimensions"
+		return
+	}
+	if key == "[" {
+		editor.layer--
+	} else {
+		editor.layer++
+	}
+	editor.layer = max(1, min(editor.layer, volume.Shape[2]))
 }

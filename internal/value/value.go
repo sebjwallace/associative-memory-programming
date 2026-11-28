@@ -142,5 +142,8 @@ func NewRatio(numerator, denominator Int) (Ratio, error) {
 func NewText(text string) Text { return Text{text} }
 func NewBool(truth bool) Bool  { return Bool{truth} }
 
+// Compare compares a whole number with a Go int: -1, 0 or 1.
+func (whole Int) Compare(other int) int { return whole.number.Cmp(big.NewInt(int64(other))) }
+
 // Truth gives the Go bool of a Bool.
 func (truth Bool) Truth() bool { return truth.truth }

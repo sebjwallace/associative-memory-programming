@@ -284,9 +284,9 @@ var hints = map[mode][][2]string{
 	insertMode:  {{"esc", "normal mode"}, {"tab", "indent"}, {"", "type to write"}},
 	commandMode: {{"run", "run"}, {"debug", "step through"}, {"close", "close output"}, {"w", "save"}, {"q", "quit"}, {"wq", "save and quit"}, {"q!", "quit without saving"}, {"esc", "cancel"}},
 	searchMode:  {{"enter", "find"}, {"esc", "cancel"}, {"", "then n finds the next"}},
-	outputMode:  {{"jk", "move"}, {"g", "top"}, {"G", "bottom"}, {"z", "enlarge or shrink"}, {"tab", "back to text"}, {":", "command"}},
+	outputMode:  {{"jk", "move"}, {"g", "top"}, {"G", "bottom"}, {"z", "enlarge or shrink"}, {"[]", "layer"}, {"tab", "back to text"}, {":", "command"}},
 	debugMode: {{"n", "next"}, {"s", "into"}, {"f", "out"}, {"N", "back"}, {"S", "back into"}, {"c", "to breakpoint"},
-		{"C", "back to one"}, {"b", "breakpoint"}, {"jk", "values"}, {"z", "enlarge"}, {"q", "stop"}},
+		{"C", "back to one"}, {"b", "breakpoint"}, {"jk", "values"}, {"z", "enlarge"}, {"[]", "layer"}, {"q", "stop"}},
 }
 
 func (editor *Editor) hintLine() string {

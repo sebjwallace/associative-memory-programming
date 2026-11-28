@@ -42,11 +42,11 @@ func TestWrappedLinesPreferRoundSquareRows(t *testing.T) {
 		{3, 60, 20, dotLook, 3},      // fewer cells than any round row
 		{64, 60, 20, pixelLook, 8},   // 8 by 8 pixels, in 4 lines
 		{800, 50, 13, pixelLook, 32}, // 32 by 25 pixels, in 13 lines
-		{800, 50, 13, dotLook, 25},   // as dots it can't fit: as wide as fits
+		{800, 50, 13, dotLook, 20},   // as dots it can't fit: as wide as fits, after the row numbers
 	}
 	for _, testCase := range cases {
-		layout := wrapLine(testVolume(t, "fruit", testCase.size), testCase.width, testCase.lines, testCase.look)
-		if layout.columns != testCase.columns || !layout.wrapped {
+		layout := layOut(testVolume(t, "fruit", testCase.size), testCase.width, testCase.lines, testCase.look, 1)
+		if layout.columns != testCase.columns {
 			t.Errorf("%d cells in %d by %d as %v: %d to a row, expected %d", testCase.size, testCase.width,
 				testCase.lines, testCase.look, layout.columns, testCase.columns)
 		}
@@ -55,9 +55,9 @@ func TestWrappedLinesPreferRoundSquareRows(t *testing.T) {
 
 func TestDotsMarkTheCellsOfASet(t *testing.T) {
 	fruit := testVolume(t, "fruit", 16)
-	text := strings.Join(picture("apple", fruit, testCells(t, fruit, 1, 2, 16), 40, 20, dotLook), "\n")
+	text := strings.Join(picture("apple", fruit, testCells(t, fruit, 1, 2, 16), 40, 20, dotLook, 1), "\n")
 	for _, expected := range []string{"apple", "3 of 16 cells of fruit", "● in apple  · a cell", " 1 ● ● · · ", " 5 · · · · ",
-		"13 · · · ● ", "a line of cells, 4 to a row", "z to shrink"} {
+		"13 · · · ● ", "a line of cells with no shape, 4 to a row", "z to shrink"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("the picture should contain %q:\n%s", expected, text)
 		}
@@ -66,7 +66,7 @@ func TestDotsMarkTheCellsOfASet(t *testing.T) {
 
 func TestPictureOfAVolumeSaysWhatItCanHold(t *testing.T) {
 	fruit := testVolume(t, "fruit", 16)
-	text := strings.Join(picture("fruit", fruit, nil, 40, 20, dotLook), "\n")
+	text := strings.Join(picture("fruit", fruit, nil, 40, 20, dotLook, 1), "\n")
 	if !strings.Contains(text, "16 cells, density 50%: at most 8 active at once") || strings.Contains(text, "●") {
 		t.Errorf("a volume's picture should describe it and mark nothing:\n%s", text)
 	}
@@ -75,14 +75,14 @@ func TestPictureOfAVolumeSaysWhatItCanHold(t *testing.T) {
 func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 	// Tests run without colour, so each character's shape must carry the meaning.
 	names := testVolume(t, "names", 800)
-	text := strings.Join(picture("some", names, testCells(t, names, 1, 33, 34, 66), 50, 17, pixelLook), "\n")
+	text := strings.Join(picture("some", names, testCells(t, names, 1, 33, 34, 66), 50, 18, pixelLook, 1), "\n")
 	// 32 to a row: the first line holds cells 1–32 above 33–64, so cell 1 sits
 	// above 33 (both in), and 34 below 2 (lower only). The second line holds
 	// 65–96 above 97–128, so 66 is the upper half of its second column.
 	if !strings.Contains(text, "  1 █▄") || !strings.Contains(text, " 65  ▀") {
 		t.Errorf("the pixels should mark upper and lower cells by shape:\n%s", text)
 	}
-	for _, expected := range []string{"in some: ▀ upper cell, ▄ lower, █ both", "a line of cells, 32 to a row", "z to enlarge"} {
+	for _, expected := range []string{"in some: ▀ upper cell, ▄ lower, █ both", "a line of cells with no shape, 32 to a row", "z to enlarge"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("the picture should say %q:\n%s", expected, text)
 		}
@@ -91,7 +91,7 @@ func TestPixelsShowMembershipWithoutColour(t *testing.T) {
 
 func TestPicturesSayWhenNotAllCellsFit(t *testing.T) {
 	huge := testVolume(t, "huge", 100000)
-	text := strings.Join(picture("huge", huge, nil, 40, 10, pixelLook), "\n")
+	text := strings.Join(picture("huge", huge, nil, 40, 10, pixelLook, 1), "\n")
 	if !strings.Contains(text, "fit here") {
 		t.Errorf("a volume too big to draw should say how much is shown:\n%s", text)
 	}

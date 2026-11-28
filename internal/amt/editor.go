@@ -88,13 +88,14 @@ type Editor struct {
 	debug       *debugger    // the run being stepped through, while debugging
 	breakpoints map[int]bool // lines, counted from 1, where c stops while debugging
 	pictureLook look         // how volumes and cell sets are drawn: pixels or dots
+	layer       int          // the layer of a three-dimensional volume drawn, from 1
 	lineReturn  mode         // the mode to return to from the command or search line
 }
 
 // Open loads a file for editing. A file that does not exist yet starts empty
 // and is created on the first save.
 func Open(path string) (*Editor, error) {
-	editor := &Editor{path: path, breakpoints: map[int]bool{}}
+	editor := &Editor{path: path, breakpoints: map[int]bool{}, layer: 1}
 	data, readError := os.ReadFile(path)
 	switch {
 	case readError == nil:

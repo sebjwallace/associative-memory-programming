@@ -102,6 +102,8 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 		return call(expr, scope)
 	case *syntax.Cells:
 		return cells(expr, scope)
+	case *syntax.Method:
+		return method(expr, scope)
 	case *syntax.Field:
 		target, problem := Expr(expr.Target, scope)
 		if problem != nil {
@@ -141,11 +143,25 @@ func cells(expr *syntax.Cells, scope Scope) (value.Value, *source.Problem) {
 	return picked, nil
 }
 
-// volume makes Volume(size: ..., density: low to high), or with one density.
+// volume makes Volume(size: ..., density: low to high), or with a shape in
+// place of the size, or with one density.
 func volume(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
-	size, problem := Expr(expr.Arguments[0].Value, scope)
-	if problem != nil {
-		return nil, problem
+	var shape []value.Int
+	var size value.Value
+	if list, isShape := expr.Arguments[0].Value.(*syntax.List); isShape {
+		for _, element := range list.Elements {
+			along, problem := Expr(element, scope)
+			if problem != nil {
+				return nil, problem
+			}
+			shape = append(shape, along.(value.Int))
+		}
+	} else {
+		worked, problem := Expr(expr.Arguments[0].Value, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		size = worked
 	}
 	density := expr.Arguments[1].Value
 	low, high := density, density
@@ -160,11 +176,39 @@ func volume(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 	if problem != nil {
 		return nil, problem
 	}
-	made, failure := value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
+	var made *value.Volume
+	var failure error
+	if shape != nil {
+		made, failure = value.NewShapedVolume(shape, lowest.(value.Ratio), highest.(value.Ratio))
+	} else {
+		made, failure = value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
+	}
 	if failure != nil {
 		return nil, problemAt(expr, failure.Error())
 	}
 	return made, nil
+}
+
+// method works out a method call: so far, table.at(3, 2).
+func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
+	target, problem := Expr(expr.Target, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	volume := target.(*value.Volume)
+	var coordinates []value.Int
+	for _, argument := range expr.Arguments {
+		coordinate, problem := Expr(argument.Value, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		coordinates = append(coordinates, coordinate.(value.Int))
+	}
+	cell, failure := volume.At(coordinates)
+	if failure != nil {
+		return nil, problemAt(expr, failure.Error())
+	}
+	return cell, nil
 }
 
 func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {

@@ -122,9 +122,9 @@ func TestVolumesMadeWhenRunningAreCheckedThen(t *testing.T) {
 }
 
 func TestVolumeConstructorProblems(t *testing.T) {
-	expectProblem(t, "let fruit: Volume = Volume(64, 2%)", source.Checking, 1, 28, "labelled, size then density")
-	expectProblem(t, "let fruit: Volume = Volume(density: 2%, size: 64)", source.Checking, 1, 37, "labelled, size then density")
-	expectProblem(t, "let fruit: Volume = Volume(size: 64)", source.Checking, 1, 21, "takes a size and a density")
+	expectProblem(t, "let fruit: Volume = Volume(64, 2%)", source.Checking, 1, 21, "labelled, a size or a shape and then a density")
+	expectProblem(t, "let fruit: Volume = Volume(density: 2%, size: 64)", source.Checking, 1, 21, "labelled, a size or a shape and then a density")
+	expectProblem(t, "let fruit: Volume = Volume(size: 64)", source.Checking, 1, 21, "takes a size or a shape, and a density")
 	expectProblem(t, "let fruit: Volume = Volume(size: 2%, density: 2%)", source.Checking, 1, 34, "a volume's size is how many cells it has, an Int")
 	expectProblem(t, "let fruit: Volume = Volume(size: 64, density: 2 to 10%)", source.Checking, 1, 47, "a Ratio such as 2%")
 	expectProblem(t, "let spread: Bool = 2% to 10% == 2%", source.Checking, 1, 20, "can only be a volume's density")
