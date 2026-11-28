@@ -112,6 +112,35 @@ type Argument struct {
 	Value Expr
 }
 
+// Cells picks cells from a volume by index, written after the volume's name:
+// fruit{3, 7}. Empty braces are the empty cell set.
+type Cells struct {
+	Volume   Token
+	Open     Token
+	Elements []Expr
+	Close    Token
+}
+
+// Field reads a field of a value: apple.size.
+type Field struct {
+	Target Expr
+	Dot    Token
+	Name   Token
+}
+
+// Range is the range between two values, made with to: 2% to 10%.
+type Range struct {
+	Low  Expr
+	To   Token
+	High Expr
+}
+
+func (cells *Cells) Start() Pos     { return cells.Volume.Start }
+func (cells *Cells) End() Pos       { return cells.Close.End }
+func (field *Field) Start() Pos     { return field.Target.Start() }
+func (field *Field) End() Pos       { return field.Name.End }
+func (spread *Range) Start() Pos    { return spread.Low.Start() }
+func (spread *Range) End() Pos      { return spread.High.End() }
 func (literal *Literal) Start() Pos { return literal.Token.Start }
 func (literal *Literal) End() Pos   { return literal.Token.End }
 func (name *NameRef) Start() Pos    { return name.Name.Start }

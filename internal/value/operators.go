@@ -9,74 +9,120 @@ import (
 type Operator string
 
 const (
-	Add          Operator = "+"
-	Subtract     Operator = "-"
+	Add          Operator = "+" // and union, for cell sets
+	Subtract     Operator = "-" // and difference
 	Multiply     Operator = "*"
 	Divide       Operator = "/"
+	Intersect    Operator = "&"
+	Differ       Operator = "^" // symmetric difference
 	Equal        Operator = "=="
 	NotEqual     Operator = "!="
 	Less         Operator = "<"
 	LessEqual    Operator = "<="
 	Greater      Operator = ">"
 	GreaterEqual Operator = ">="
+	In           Operator = "in"
 )
 
-var operatorVerbs = map[Operator]string{
+var numberVerbs = map[Operator]string{
 	Add: "add", Subtract: "subtract", Multiply: "multiply", Divide: "divide",
 	Equal: "compare", NotEqual: "compare", Less: "compare", LessEqual: "compare",
 	Greater: "compare", GreaterEqual: "compare",
 }
 
-// article gives "an Int", "a Ratio".
-func article(valueType Type) string {
-	if valueType == IntType {
-		return "an Int"
-	}
-	return "a " + string(valueType)
+var cellSetVerbs = map[Operator]string{
+	Add: "join", Subtract: "take", Intersect: "intersect", Differ: "find the difference between",
+	Equal: "compare", NotEqual: "compare", In: "look for",
+}
+
+var cellSetJoiners = map[Operator]string{
+	Add: "with", Subtract: "from", Intersect: "with", Differ: "and",
+	Equal: "with", NotEqual: "with", In: "in",
 }
 
 // BinaryType gives the type of left operator right, or explains why the two
-// can't be used together. Types are never converted silently (chapter 2.6).
+// can't be used together. Types are never converted silently (chapter 2.6),
+// and cell sets of different volumes never mix (chapter 5.5).
 func BinaryType(operator Operator, left, right Type) (Type, error) {
-	verb := operatorVerbs[operator]
+	if left.Kind == CellSetKind || right.Kind == CellSetKind {
+		return cellSetType(operator, left, right)
+	}
+	switch operator {
+	case Intersect, Differ, In:
+		return NoType, fmt.Errorf("%s works on cell sets, but these are %s and %s", operator, left.Describe(), right.Describe())
+	}
+	verb := numberVerbs[operator]
+	if left.Kind == VolumeKind || right.Kind == VolumeKind {
+		return NoType, fmt.Errorf("can't %s volumes with %s: each volume is itself; to compare what they hold, "+
+			"compare their sizes or their cell sets", verb, operator)
+	}
 	if left != right {
 		message := fmt.Sprintf("can't %s %s and %s with %s: AMP never converts between types silently",
-			verb, article(left), article(right), operator)
-		if (left == IntType && right == RatioType) || (left == RatioType && right == IntType) {
+			verb, left.Describe(), right.Describe(), operator)
+		if left.IsNumber() && right.IsNumber() {
 			message += "; to use a whole number as a ratio, write Ratio(n, 1)"
 		}
-		return "", fmt.Errorf("%s", message)
+		return NoType, fmt.Errorf("%s", message)
 	}
 	switch operator {
 	case Equal, NotEqual:
 		return BoolType, nil
 	case Less, LessEqual, Greater, GreaterEqual:
-		if left == IntType || left == RatioType {
+		if left.IsNumber() {
 			return BoolType, nil
 		}
-		return "", fmt.Errorf("can't use %s on %s values: only numbers are ordered", operator, left)
+		return NoType, fmt.Errorf("can't use %s on %s values: only numbers are ordered", operator, left)
 	case Divide:
 		switch left {
 		case RatioType:
 			return RatioType, nil
 		case IntType:
-			return "", fmt.Errorf("can't divide Ints: the answer would have to be rounded, or quietly become a Ratio; " +
+			return NoType, fmt.Errorf("can't divide Ints: the answer would have to be rounded, or quietly become a Ratio; " +
 				"for the exact fraction, write Ratio(top, bottom)")
 		}
 	case Add, Subtract, Multiply:
-		if left == IntType || left == RatioType {
+		if left.IsNumber() {
 			return left, nil
 		}
 	}
-	return "", fmt.Errorf("can't %s %s values", verb, left)
+	return NoType, fmt.Errorf("can't %s %s values", verb, left)
+}
+
+func cellSetType(operator Operator, left, right Type) (Type, error) {
+	verb, known := cellSetVerbs[operator]
+	if !known {
+		return NoType, fmt.Errorf("%s doesn't work on cell sets: they have + (union), & (intersection), - (difference), "+
+			"^ (symmetric difference), == and in", operator)
+	}
+	if left.Kind != CellSetKind || right.Kind != CellSetKind {
+		first, second := left, right
+		if operator == Subtract {
+			first, second = right, left
+		}
+		return NoType, fmt.Errorf("can't %s %s %s %s: %s works on two cell sets", verb, first.Describe(),
+			cellSetJoiners[operator], second.Describe(), operator)
+	}
+	if left.Volume != right.Volume {
+		first, second := left, right
+		if operator == Subtract {
+			first, second = right, left // "take this from that" names the right side first
+		}
+		return NoType, fmt.Errorf("can't %s %s %s %s: cell sets of different volumes never mix", verb,
+			first.Describe(), cellSetJoiners[operator], second.Describe())
+	}
+	switch operator {
+	case Equal, NotEqual, In:
+		return BoolType, nil
+	}
+	return left, nil
 }
 
 // NegateType gives the type of -operand.
 func NegateType(operand Type) (Type, error) {
-	if operand == IntType || operand == RatioType {
+	if operand.IsNumber() {
 		return operand, nil
 	}
-	return "", fmt.Errorf("can't make %s negative: only numbers have a sign", article(operand))
+	return NoType, fmt.Errorf("can't make %s negative: only numbers have a sign", operand.Describe())
 }
 
 // Binary works out left operator right. The types must already have been
@@ -116,6 +162,20 @@ func Binary(operator Operator, left, right Value) (Value, error) {
 			return Ratio{new(big.Rat).Quo(left.fraction, right.fraction)}, nil
 		}
 		return Bool{ordered(operator, left.fraction.Cmp(right.fraction))}, nil
+	case CellSet:
+		right := right.(CellSet)
+		switch operator {
+		case Add:
+			return combine(left, right, func(left, right uint64) uint64 { return left | right }), nil
+		case Subtract:
+			return combine(left, right, func(left, right uint64) uint64 { return left &^ right }), nil
+		case Intersect:
+			return combine(left, right, func(left, right uint64) uint64 { return left & right }), nil
+		case Differ:
+			return combine(left, right, func(left, right uint64) uint64 { return left ^ right }), nil
+		case In:
+			return Bool{within(left, right)}, nil
+		}
 	}
 	panic(fmt.Sprintf("value.Binary: %s on %s was not type checked", operator, left.Type()))
 }
@@ -141,8 +201,10 @@ func equal(left, right Value) bool {
 		return left.text == right.(Text).text
 	case Bool:
 		return left.truth == right.(Bool).truth
+	case CellSet:
+		return sameCells(left, right.(CellSet))
 	}
-	panic("value.equal: unknown value")
+	panic("value.equal: these values can't be compared")
 }
 
 func ordered(operator Operator, comparison int) bool {
@@ -156,3 +218,9 @@ func ordered(operator Operator, comparison int) bool {
 	}
 	return comparison >= 0
 }
+
+// NewIntFromGo makes an Int from a Go int, such as a count of cells.
+func NewIntFromGo(number int) Int { return Int{big.NewInt(int64(number))} }
+
+// Fraction gives a ratio's exact fraction, for reading only.
+func (ratio Ratio) Fraction() *big.Rat { return new(big.Rat).Set(ratio.fraction) }

@@ -21,7 +21,7 @@ func run(t *testing.T, text string) map[string]string {
 	}
 	shown := map[string]string{}
 	for _, binding := range bindings {
-		shown[binding.Declaration.Name.Text] = string(binding.Type) + " = " + binding.Value.Show()
+		shown[binding.Declaration.Name.Text] = binding.Type.String() + " = " + binding.Value.Show()
 	}
 	return shown
 }
@@ -122,9 +122,9 @@ func TestTypeProblems(t *testing.T) {
 }
 
 func TestTypesNotBuiltYetAreExplained(t *testing.T) {
-	expectProblem(t, `let fruit: Volume = 1`, source.Checking, 1, 12, "volumes aren't built yet")
+	expectProblem(t, `let words: Encoder = 1`, source.Checking, 1, 12, "encoders aren't built yet")
 	expectProblem(t, `let fruit: Fruit = 1`, source.Checking, 1, 12, "no type called Fruit")
-	expectProblem(t, `let fruit: Int = Volume(size: 64)`, source.Checking, 1, 18, "volumes aren't built yet")
+	expectProblem(t, `let fruit: Int = Assembly(1)`, source.Checking, 1, 18, "assemblies aren't built yet")
 	expectProblem(t, `let size: Int[fruit] = 1`, source.Checking, 1, 11, "Int has no parameters")
 }
 
@@ -173,8 +173,8 @@ func TestParseProblems(t *testing.T) {
 	expectProblem(t, "let small: Bool = 1 < 2 < 3", source.Parsing, 1, 25, "can't be chained")
 	expectProblem(t, "test apple_count { }", source.Parsing, 1, 1, "test isn't built yet")
 	expectProblem(t, "apple_count", source.Parsing, 1, 1, "expected a declaration")
-	expectProblem(t, "let apple: Int = fruit{3}", source.Parsing, 1, 23, "picks cells in a volume")
-	expectProblem(t, "let share: Ratio = 2% to 10%", source.Parsing, 1, 23, "comes with volumes")
+	expectProblem(t, "let apple: Int = (1){3}", source.Parsing, 1, 21, "written straight after the volume's name")
+	expectProblem(t, "let share: Ratio = 2% to 10% to 20%", source.Parsing, 1, 30, "a range has two ends")
 	expectProblem(t, "let apple: Int = Int", source.Parsing, 1, 18, "is a type, not a value")
 }
 
@@ -237,7 +237,7 @@ func TestFunctionProblems(t *testing.T) {
 	expectProblem(t, double+"let total: Int = double(1, 2)", source.Checking, 4, 18, "double takes 1 value (count: Int), but this call gives 2")
 	expectProblem(t, double+"let total: Int = double(2%)", source.Checking, 4, 25, "double's parameter count is an Int, but this is a Ratio")
 	expectProblem(t, double+"let total: Ratio = double(2)", source.Checking, 4, 20, "declared as Ratio, but its value is an Int")
-	expectProblem(t, double+"let total: Int = double(count: 2)", source.Checking, 4, 25, "in order, without labels")
+	expectProblem(t, double+"let total: Int = double(amount: 2)", source.Checking, 4, 25, "labels must match the parameters")
 	expectProblem(t, double+"let total: Int = double", source.Checking, 4, 18, "double is a function: to use it, call it")
 	expectProblem(t, double+"const total: Int = double(2)", source.Checking, 4, 20, "consts can't call functions yet")
 	expectProblem(t, double+"fn double(count: Int) -> Int {\n   return count\n}", source.Checking, 4, 4, "already declared on line 1")

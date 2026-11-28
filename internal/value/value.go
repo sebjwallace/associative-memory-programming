@@ -8,16 +8,72 @@ import (
 	"math/big"
 )
 
-// Type is a type a value can have. For now these are the ordinary types; AMP's
-// own types (Volume, CellSet and the rest) come with later steps.
-type Type string
+// Kind is what sort of type a type is.
+type Kind int
 
 const (
-	IntType   Type = "Int"
-	RatioType Type = "Ratio"
-	TextType  Type = "Text"
-	BoolType  Type = "Bool"
+	NoKind Kind = iota // not a type: marks a value whose type couldn't be worked out
+	IntKind
+	RatioKind
+	TextKind
+	BoolKind
+	VolumeKind
+	CellSetKind
 )
+
+var kindNames = map[Kind]string{
+	IntKind: "Int", RatioKind: "Ratio", TextKind: "Text", BoolKind: "Bool",
+	VolumeKind: "Volume", CellSetKind: "CellSet",
+}
+
+// Type is a type a value can have. Types that belong to a volume, such as
+// CellSet[fruit], carry the volume's name; two such types are the same only
+// when their volumes are (chapter 3.3).
+type Type struct {
+	Kind   Kind
+	Volume string // the volume a CellSet belongs to
+}
+
+var (
+	NoType     = Type{}
+	IntType    = Type{Kind: IntKind}
+	RatioType  = Type{Kind: RatioKind}
+	TextType   = Type{Kind: TextKind}
+	BoolType   = Type{Kind: BoolKind}
+	VolumeType = Type{Kind: VolumeKind}
+)
+
+// CellSetType is the type of a cell set in the named volume: CellSet[fruit].
+func CellSetType(volume string) Type { return Type{Kind: CellSetKind, Volume: volume} }
+
+// IsNumber reports whether the type is Int or Ratio.
+func (valueType Type) IsNumber() bool {
+	return valueType.Kind == IntKind || valueType.Kind == RatioKind
+}
+
+// Describe gives the type as it reads in a sentence: "an Int", "a Ratio",
+// "a CellSet of fruit".
+func (valueType Type) Describe() string {
+	switch valueType.Kind {
+	case IntKind:
+		return "an Int"
+	case CellSetKind:
+		return "a CellSet of " + valueType.Volume
+	}
+	return "a " + valueType.String()
+}
+
+// Known reports whether the type was worked out.
+func (valueType Type) Known() bool { return valueType.Kind != NoKind }
+
+// String gives the type as it is written: Int, CellSet[fruit].
+func (valueType Type) String() string {
+	name := kindNames[valueType.Kind]
+	if valueType.Volume != "" {
+		name += "[" + valueType.Volume + "]"
+	}
+	return name
+}
 
 // Value is a value of a running program. Values are immutable (chapter 4.1):
 // every operation makes a new one.

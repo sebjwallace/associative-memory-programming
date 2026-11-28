@@ -26,12 +26,19 @@ type Scope struct {
 	Constants Values
 }
 
-// Operators maps operator tokens to the operators on values.
-var Operators = map[syntax.Kind]value.Operator{
+var operators = map[syntax.Kind]value.Operator{
 	syntax.Plus: value.Add, syntax.Minus: value.Subtract, syntax.Star: value.Multiply,
-	syntax.Slash: value.Divide, syntax.Equal: value.Equal, syntax.NotEqual: value.NotEqual,
-	syntax.Less: value.Less, syntax.LessEqual: value.LessEqual, syntax.Greater: value.Greater,
-	syntax.GreaterEqual: value.GreaterEqual,
+	syntax.Slash: value.Divide, syntax.Ampersand: value.Intersect, syntax.Caret: value.Differ,
+	syntax.Equal: value.Equal, syntax.NotEqual: value.NotEqual, syntax.Less: value.Less,
+	syntax.LessEqual: value.LessEqual, syntax.Greater: value.Greater, syntax.GreaterEqual: value.GreaterEqual,
+}
+
+// OperatorOf gives the operator on values that an operator token stands for.
+func OperatorOf(token syntax.Token) value.Operator {
+	if token.Kind == syntax.Keyword && token.Text == "in" {
+		return value.In
+	}
+	return operators[token.Kind]
 }
 
 // Literal gives the value of a literal token.
@@ -85,18 +92,84 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 		if problem != nil {
 			return nil, problem
 		}
-		result, failure := value.Binary(Operators[expr.Operator.Kind], left, right)
+		result, failure := value.Binary(OperatorOf(expr.Operator), left, right)
 		if failure != nil {
 			return nil, problemAt(expr, failure.Error())
 		}
 		return result, nil
 	case *syntax.Call:
 		return call(expr, scope)
+	case *syntax.Cells:
+		return cells(expr, scope)
+	case *syntax.Field:
+		target, problem := Expr(expr.Target, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		switch target := target.(type) {
+		case *value.Volume:
+			return value.NewIntFromGo(target.Size), nil
+		case value.CellSet:
+			return value.NewIntFromGo(target.Count()), nil
+		}
+		return nil, problemAt(expr, fmt.Sprintf("%s has no field called %s", target.Type(), expr.Name.Text))
 	}
 	return nil, problemAt(expr, "this expression can't be evaluated yet")
 }
 
+func cells(expr *syntax.Cells, scope Scope) (value.Value, *source.Problem) {
+	volume, isVolume := scope.Values[expr.Volume.Text].(*value.Volume)
+	if !isVolume {
+		return nil, problemAt(expr, fmt.Sprintf("%s is not a volume", expr.Volume.Text))
+	}
+	indexes := make([]value.Int, 0, len(expr.Elements))
+	for _, element := range expr.Elements {
+		index, problem := Expr(element, scope)
+		if problem != nil {
+			return nil, problem
+		}
+		if _, outside := value.NewCellSet(volume, []value.Int{index.(value.Int)}); outside != nil {
+			return nil, problemAt(element, outside.Error())
+		}
+		indexes = append(indexes, index.(value.Int))
+	}
+	picked, problem := value.NewCellSet(volume, indexes)
+	if problem != nil {
+		return nil, problemAt(expr, problem.Error())
+	}
+	return picked, nil
+}
+
+// volume makes Volume(size: ..., density: low to high), or with one density.
+func volume(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
+	size, problem := Expr(expr.Arguments[0].Value, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	density := expr.Arguments[1].Value
+	low, high := density, density
+	if spread, isRange := density.(*syntax.Range); isRange {
+		low, high = spread.Low, spread.High
+	}
+	lowest, problem := Expr(low, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	highest, problem := Expr(high, scope)
+	if problem != nil {
+		return nil, problem
+	}
+	made, failure := value.NewVolume(size.(value.Int), lowest.(value.Ratio), highest.(value.Ratio))
+	if failure != nil {
+		return nil, problemAt(expr, failure.Error())
+	}
+	return made, nil
+}
+
 func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
+	if expr.Callee.Text == "Volume" {
+		return volume(expr, scope)
+	}
 	var arguments []value.Value
 	for _, argument := range expr.Arguments {
 		argumentValue, problem := Expr(argument.Value, scope)
@@ -134,9 +207,19 @@ func Call(function *syntax.Function, arguments []value.Value, functions Function
 		if problem != nil {
 			return nil, problem
 		}
-		inner.Values[declaration.Name.Text] = worked
+		inner.Values[declaration.Name.Text] = bind(declaration, worked)
 	}
 	return Expr(function.Result, inner)
+}
+
+// bind gives a value to a declaration's name. A new volume takes the name of
+// the let that holds it: the name its cell sets are shown with. A volume made
+// inside a function and returned takes the name it is given by the caller.
+func bind(declaration *syntax.Declaration, bound value.Value) value.Value {
+	if volume, isVolume := bound.(*value.Volume); isVolume {
+		volume.Name = declaration.Name.Text
+	}
+	return bound
 }
 
 func problemAt(expr syntax.Expr, message string) *source.Problem {
@@ -168,7 +251,7 @@ func Run(declarations []Binding, functions Functions) ([]Binding, *source.Proble
 			if problem != nil {
 				return results, problem
 			}
-			binding.Value = worked
+			binding.Value = bind(binding.Declaration, worked)
 		}
 		scope.Values[binding.Declaration.Name.Text] = binding.Value
 		results = append(results, binding)

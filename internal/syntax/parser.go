@@ -230,25 +230,51 @@ func (parser *parser) typeExpr() *TypeExpr {
 	return typeExpr
 }
 
-// Expressions, from loosest to tightest: comparison, then + and -, then * and
-// /, then a leading -, then a single value.
+// Expressions, from loosest to tightest:
+//
+//	a range               2% to 10%
+//	comparison and in     ==  !=  <  <=  >  >=  in   (two values at a time)
+//	adding                +  -  ^
+//	multiplying           *  /  &
+//	a leading -
+//	a field               apple.size
+//	a single value        3, apple_count, Ratio(1, 3), fruit{3, 7}, ( ... )
+//
+// & sits with * and ^ with +, as they do in Go.
 
-func isComparison(kind Kind) bool {
-	switch kind {
+func isComparison(token Token) bool {
+	switch token.Kind {
 	case Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual:
 		return true
 	}
-	return false
+	return token.Kind == Keyword && token.Text == "in"
+}
+
+func isKeyword(token Token, word string) bool {
+	return token.Kind == Keyword && token.Text == word
 }
 
 func (parser *parser) expression() Expr {
+	low := parser.comparison()
+	if !isKeyword(parser.peek(), "to") {
+		return low
+	}
+	to := parser.advance()
+	high := parser.comparison()
+	if next := parser.peek(); isKeyword(next, "to") {
+		parser.fail(next, "a range has two ends: write low to high")
+	}
+	return &Range{Low: low, To: to, High: high}
+}
+
+func (parser *parser) comparison() Expr {
 	left := parser.additive()
-	if !isComparison(parser.peek().Kind) {
+	if !isComparison(parser.peek()) {
 		return left
 	}
 	operator := parser.advance()
 	right := parser.additive()
-	if next := parser.peek(); isComparison(next.Kind) {
+	if next := parser.peek(); isComparison(next) {
 		parser.fail(next, "comparisons can't be chained: compare two values at a time")
 	}
 	return &Binary{Left: left, Operator: operator, Right: right}
@@ -256,7 +282,7 @@ func (parser *parser) expression() Expr {
 
 func (parser *parser) additive() Expr {
 	left := parser.multiplicative()
-	for parser.peek().Kind == Plus || parser.peek().Kind == Minus {
+	for kind := parser.peek().Kind; kind == Plus || kind == Minus || kind == Caret; kind = parser.peek().Kind {
 		operator := parser.advance()
 		left = &Binary{Left: left, Operator: operator, Right: parser.multiplicative()}
 	}
@@ -265,7 +291,7 @@ func (parser *parser) additive() Expr {
 
 func (parser *parser) multiplicative() Expr {
 	left := parser.unary()
-	for parser.peek().Kind == Star || parser.peek().Kind == Slash {
+	for kind := parser.peek().Kind; kind == Star || kind == Slash || kind == Ampersand; kind = parser.peek().Kind {
 		operator := parser.advance()
 		left = &Binary{Left: left, Operator: operator, Right: parser.unary()}
 	}
@@ -277,7 +303,22 @@ func (parser *parser) unary() Expr {
 		operator := parser.advance()
 		return &Unary{Operator: operator, Operand: parser.unary()}
 	}
-	return parser.primary()
+	return parser.postfix()
+}
+
+// postfix reads a value and any fields read from it: apple.size.
+func (parser *parser) postfix() Expr {
+	expr := parser.primary()
+	for parser.peek().Kind == Dot {
+		dot := parser.advance()
+		name := parser.expect(Name, "expected the name of a field after the .")
+		if parser.peek().Kind == LeftParen {
+			parser.fail(name, fmt.Sprintf("%s(...) calls a method, and methods (such as words.encode) come with encoders, "+
+				"which aren't built yet", name.Text))
+		}
+		expr = &Field{Target: expr, Dot: dot, Name: name}
+	}
+	return expr
 }
 
 func (parser *parser) primary() Expr {
@@ -289,6 +330,9 @@ func (parser *parser) primary() Expr {
 		parser.advance()
 		if parser.peek().Kind == LeftParen {
 			return parser.call(token)
+		}
+		if parser.peek().Kind == LeftBrace && token.Kind == Name {
+			return parser.cells(token)
 		}
 		if token.Kind == TypeName {
 			parser.fail(token, fmt.Sprintf("%s is a type, not a value: to make one, call it, as in %s(...)", token.Text, token.Text))
@@ -304,6 +348,20 @@ func (parser *parser) primary() Expr {
 	}
 	parser.fail(token, "expected a value, but found "+describe(token)+notYet(token))
 	return nil
+}
+
+// cells reads the cells picked from a volume: fruit{3, 7}, or fruit{}.
+func (parser *parser) cells(volume Token) Expr {
+	cells := &Cells{Volume: volume, Open: parser.advance()}
+	for parser.peek().Kind != RightBrace {
+		cells.Elements = append(cells.Elements, parser.expression())
+		if parser.peek().Kind != Comma {
+			break
+		}
+		parser.advance()
+	}
+	cells.Close = parser.expect(RightBrace, fmt.Sprintf("expected , or } in the cells of %s", volume.Text))
+	return cells
 }
 
 func (parser *parser) call(callee Token) Expr {
@@ -338,17 +396,12 @@ func describe(token Token) string {
 	return fmt.Sprintf("%q", token.Text)
 }
 
-// notYet explains tokens that belong to parts of AMP not built yet.
+// notYet explains tokens that belong to parts of AMP not built yet, or that
+// can only be used in one place.
 func notYet(token Token) string {
 	switch {
 	case token.Kind == LeftBrace:
-		return ": { } picks cells in a volume or an encoding, which aren't built yet"
-	case token.Kind == Ampersand || token.Kind == Caret:
-		return fmt.Sprintf(": %s works on cell sets, which aren't built yet", token.Text)
-	case token.Kind == Keyword && (token.Text == "to" || token.Text == "in"):
-		return fmt.Sprintf(": %s comes with volumes and cell sets, which aren't built yet", token.Text)
-	case token.Kind == Dot:
-		return ": methods, such as words.encode, come with encoders, which aren't built yet"
+		return ": { } picks cells from a volume, written straight after the volume's name, as in fruit{3, 7}"
 	case token.Kind == LeftBracket:
 		return ": picking an item from a list comes with List, which isn't built yet"
 	case token.Kind == Less:
