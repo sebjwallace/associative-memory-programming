@@ -132,10 +132,12 @@ AMP is three tools sharing one engine library:
 | Tool | For | What it does |
 |---|---|---|
 | **AMP** (Associative Memory Programming) | the engine | the engine library, an interpreter for the notation, and a REPL |
-| **AMX** (Associative Memory Examination) | agents and scripts | run worlds, query structure, trace runs, test, score and explain, in a machine-readable form |
-| **AMT** (Associative Memory Terminal) | people | a terminal interface to watch a run, browse assemblies, and explore what was learnt, linked back to its sources |
+| **AMX** (Associative Memory Examination) | agents and scripts | run programs and worlds, query structure, trace runs, test, score and explain, in a machine-readable form |
+| **AMT** (Associative Memory Terminal) | people | a terminal environment to write and run programs, watch a run, see volumes, browse assemblies, and explore what was learnt, linked back to its sources |
 
-AMX and AMT only ever read from the engine. Examination never feeds back into learning, which keeps results honest.
+AMX and AMT both run on the interpreter and reach the substrate only through it: a program run from either reads and
+writes exactly as its code says. Examining, by contrast, only reads. Nothing a tool shows changes the memory, which keeps
+results honest.
 Because AMX is machine-readable, other systems can read through it too, such as a language model summarising what a
 memory has done and what has changed.
 

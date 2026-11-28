@@ -107,7 +107,7 @@ Words are agreed deliberately. Where a name is still open, it is marked.
 - **CON-10** Don't guess: a true tie is held open. *Hard.*
 - **CON-11** A general engine: nothing in the engine is written for one task or one kind of input. *Hard.*
 - **CON-12** No gradients, backpropagation or optimiser: learning is forming structure. *Hard.*
-- **CON-13** Examination never feeds back into learning. *Hard.*
+- **CON-13** Examination never feeds back; tools change the substrate only by running programs through the interpreter. *Hard.*
 - **CON-14** A program's purposes are declared: what it is for, and what must never bend, is stated openly. *Hard.*
 - **CON-15** Sparse and event-driven: work happens only where something is active or changing. *Hard.*
 - **CON-16** Runs on ordinary hardware: no specialised hardware required. *Hard.*
@@ -264,9 +264,11 @@ the opposite of OPZ-3.
 **CON-12 · No gradients, backpropagation or optimiser.** *Rule.* Learning is the forming of structure in response to
 heat. *If violated:* it becomes another kind of trained model, and GOL-2, GOL-4 and OPZ-2 go with it.
 
-**CON-13 · Examination never feeds back.** *Rule.* Tools that examine the memory (AMX, AMT) only read. Names given while
-examining are for reading only. *If violated:* results stop meaning anything, because the examiner has become part of
-what is being examined.
+**CON-13 · Examination never feeds back.** *Rule.* AMX and AMT reach the substrate only through the interpreter. They
+may run programs, and a program run from them reads and writes exactly as its code says, no more. Examining (viewing,
+browsing, tracing, explaining) only reads: nothing a tool shows or is asked to show changes the substrate, and names
+given while examining are for reading only. *If violated:* results stop meaning anything, because the examiner has
+become part of what is being examined; or a tool becomes a second, hidden way to change the memory.
 
 **CON-14 · Purposes are declared.** *Rule.* What a program is for (its outputs, the conditions it holds towards, the
 structure that must always win) is declared by its author, openly, and marked as declared (CON-9). The engine never sets
