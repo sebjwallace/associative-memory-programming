@@ -382,7 +382,9 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 	}
 	switch expr.Callee.Text {
 	case "complete":
-		return arguments[0].(*value.Volume).Complete(arguments[1].(value.CellSet)), nil
+		result := arguments[0].(*value.Volume).Complete(arguments[1].(value.CellSet))
+		scope.trace.completed(result, expr.Start().Line)
+		return result, nil
 	case "touch":
 		return arguments[0].(*value.Volume).Touch(arguments[1].(value.CellSet)), nil
 	case "Ratio":

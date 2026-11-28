@@ -28,13 +28,14 @@ const (
 	SourceKind
 	ResultKind
 	HeatKind
+	StepKind // a step of a completion, as tools show it; not a type a program can name
 )
 
 var kindNames = map[Kind]string{
 	IntKind: "Int", RatioKind: "Ratio", TextKind: "Text", BoolKind: "Bool",
 	VolumeKind: "Volume", SpaceKind: "Space", PaletteKind: "Palette", CellSetKind: "CellSet",
 	EncoderKind: "Encoder", EncodingKind: "Encoding", ListKind: "List", AssemblyKind: "Assembly", SourceKind: "Source",
-	ResultKind: "Result", HeatKind: "Heat",
+	ResultKind: "Result", HeatKind: "Heat", StepKind: "Completion",
 }
 
 // Type is a type a value can have. Types that belong to a volume, such as

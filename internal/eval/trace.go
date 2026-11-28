@@ -21,10 +21,13 @@ const (
 	Returned                  // a function returned its value
 	Stopped                   // the run stopped with a problem
 	Finished                  // the run reached the end
+	Asking                    // a completion began, with its cue
+	Contest                   // a step of a completion: a contest, and what it settled
+	Answered                  // a completion finished, with its result
 )
 
 func (kind PointKind) String() string {
-	return [...]string{"started", "bound", "entered", "returned", "stopped", "finished"}[kind]
+	return [...]string{"started", "bound", "entered", "returned", "stopped", "finished", "asking", "contest", "answered"}[kind]
 }
 
 // Shown is a name and its value as it was at one point of a run. The text is
@@ -219,4 +222,32 @@ func (trace *Trace) backward(at int, stop func(Point) bool) int {
 		}
 	}
 	return 0
+}
+
+// completed records a completion step by step, as if it were a call: a point
+// as it begins, with its cue; one for each step; and one with its answer.
+// The steps are recorded from the result, which holds them in order: asking
+// is deterministic and only reads, so this is exactly what happened.
+func (trace *Trace) completed(result value.Result, line int) {
+	if trace == nil || len(result.Steps) == 0 {
+		return
+	}
+	trace.push("complete", line)
+	frame := trace.live[len(trace.live)-1]
+	frame.values = []Shown{show("cue", result.Cue, false)}
+	trace.record(Point{Kind: Asking, Line: line, Name: "complete"})
+	for _, step := range result.Steps {
+		frame.values = []Shown{
+			show("step", step, false),
+			show("cue", result.Cue, false),
+			show("found", step.Found, false),
+			show("contested", step.Contested, false),
+			show("still_open", step.Left, false),
+		}
+		trace.record(Point{Kind: Contest, Line: line, Name: "step"})
+	}
+	answer := show("complete", result, false)
+	frame.values = []Shown{show("cue", result.Cue, false)}
+	trace.record(Point{Kind: Answered, Line: line, Name: "complete", Result: &answer})
+	trace.pop()
 }

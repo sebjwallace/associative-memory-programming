@@ -154,6 +154,16 @@ let red_asked: Result[fruit] = complete(fruit, fruit{words{"red"}})       // app
 let sour_asked: Result[fruit] = complete(fruit, fruit{words{"sour"}})     // sour settles; cherry or lemon is held open
 let apple_and_more: Result[fruit] = complete(fruit, fruit{words{"apple"}, 64})   // nothing explains cell 64: heat
 
+// A completion can take several steps: each contest settles some of the cue,
+// and the next is over what is left. In AMT's debugger, press s on these lines
+// to step through them, contest by contest.
+//   red, sour, yellow and cell 64: apple (fixed) settles red; then lemon has
+//   more support than cherry for sour and yellow; nothing claims cell 64.
+let in_three_steps: Result[fruit] = complete(fruit, fruit{words.encode("red sour yellow"), 64})
+//   sweet and sour: apple (fixed) settles sweet; then sour is what cherry and
+//   lemon share: it settles, while which of them stays open.
+let in_two_steps: Result[fruit] = complete(fruit, fruit{words.encode("sweet sour")})
+
 // Touching reaches everything, ranked, and nothing competes.
 let sour_touched: Result[fruit] = touch(fruit, fruit{words{"sour"}})
 

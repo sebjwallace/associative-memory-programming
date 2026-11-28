@@ -58,6 +58,7 @@ var (
 	inSetColour  = lipgloss.Color("117") // the cells of the set
 	outSetColour = lipgloss.Color("0")   // the other cells
 	hotColour    = lipgloss.Color("203") // cells with heat: what doesn't fit
+	openColour   = lipgloss.Color("221") // cue cells a completion hasn't settled yet
 
 	pictureTitleStyle = lipgloss.NewStyle().Bold(true)
 	pictureNoteStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
@@ -67,7 +68,10 @@ var (
 	hotStyle          = lipgloss.NewStyle().Foreground(hotColour).Bold(true)
 )
 
-const hotCell = "◆"
+const (
+	hotCell  = "◆"
+	openCell = "○"
+)
 
 // niceColumns are the row lengths a line of cells may be folded into: round
 // numbers, so the index of any cell is easy to find from its row's first.
@@ -82,6 +86,7 @@ type drawing struct {
 	holder  value.Holder
 	cells   *value.CellSet // the cells marked, if any
 	hot     *value.CellSet // cells with heat, drawn over the rest, if any
+	open    *value.CellSet // cue cells a completion hasn't settled yet, if any
 }
 
 // pictured gives what a value draws as, if it is drawn: a volume or space, a
@@ -115,6 +120,11 @@ func pictured(name string, shown value.Value, version int) (drawing, bool) {
 		heat := shown.Cells()
 		return drawing{title: name, marks: name, holder: shown.Volume(), hot: &heat,
 			caption: counted(shown.Total(), "cell", "cells") + " with heat: " + shown.Show()}, true
+	case value.Step:
+		heat := combine(shown.Contested, shown.Unexplained)
+		open, found := shown.Left, shown.Found
+		return drawing{title: fmt.Sprintf("completion, step %d of %d", shown.Number, shown.Of), marks: "found so far",
+			holder: shown.Volume, cells: &found, hot: &heat, open: &open, caption: shown.Show()}, true
 	case *value.Assembly:
 		fixed := ""
 		if shown.Fixed {
@@ -145,18 +155,30 @@ func picture(drawn drawing, width, height int, chosen look, layer int) []string 
 	var grid []string
 	var legend string
 	var notes []string
-	hot := func(index int) bool { return drawn.hot != nil && drawn.hot.Has(index) }
+	// Heat first, then what is still open, then the cells marked: where
+	// they overlap, the first is drawn, since that is where attention belongs.
+	var marks []mark
+	within := func(cells *value.CellSet) func(int) bool {
+		return func(unit int) bool { return cells.Has(unit) }
+	}
+	if drawn.hot != nil {
+		marks = append(marks, mark{within(drawn.hot), hotColour, hotCell, "heat"})
+	}
+	if drawn.open != nil {
+		marks = append(marks, mark{within(drawn.open), openColour, openCell, "still open"})
+	}
+	if cells != nil {
+		marks = append(marks, mark{within(cells), inSetColour, cellInSet, name})
+	}
 	switch holder := holder.(type) {
 	case *value.Volume:
 		layout := lineLayout(holder.Size, width, room, chosen, "a line of cells with no shape")
-		grid, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil,
-			hot, drawn.hot != nil)
+		grid, legend = layout.drawMarks(marks)
 		notes = layout.notes
 	case *value.Space:
 		if holder.Capacity == 1 {
 			layout := spaceLayout(holder, width, room, chosen, layer, true)
-			grid, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil,
-				hot, drawn.hot != nil)
+			grid, legend = layout.drawMarks(marks)
 			notes = layout.notes
 		} else {
 			layout := spaceLayout(holder, width, room, chosen, layer, false)
@@ -359,10 +381,25 @@ func (layout grid) label(row int) string {
 	return pictureNoteStyle.Render(fmt.Sprintf("%*d ", layout.gutter-1, layout.rowLabel(row)))
 }
 
-// drawMarks draws units that are in a set or not, and that hold heat or not:
-// pixels, or dots. Heat is drawn over the rest, since it is where the
-// attention belongs.
-func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool, hot func(unit int) bool, heated bool) ([]string, string) {
+// mark is one kind of marked cell in a picture: which cells, and how they
+// look. Where marks overlap, the first that holds a cell is the one drawn.
+type mark struct {
+	has    func(unit int) bool
+	colour lipgloss.Color
+	glyph  string // in the dots, so each kind can be told apart without colour
+	name   string // for the legend
+}
+
+// drawMarks draws units under their marks, or as plain cells: pixels, or dots.
+func (layout grid) drawMarks(marks []mark) ([]string, string) {
+	markOf := func(unit int) (mark, bool) {
+		for _, candidate := range marks {
+			if candidate.has(unit) {
+				return candidate, true
+			}
+		}
+		return mark{}, false
+	}
 	if layout.look == dotLook {
 		var lines []string
 		for row := 0; row < layout.shownRows; row++ {
@@ -370,53 +407,54 @@ func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool,
 			line.WriteString(layout.label(row))
 			for column := 0; column < layout.shownColumns; column++ {
 				unit, exists := layout.unit(row, column)
-				switch {
-				case !exists:
-				case hot(unit):
-					line.WriteString(hotStyle.Render(hotCell) + " ")
-				case has(unit):
-					line.WriteString(inSetStyle.Render(cellInSet) + " ")
-				default:
+				if !exists {
+					continue
+				}
+				if marked, found := markOf(unit); found {
+					line.WriteString(lipgloss.NewStyle().Foreground(marked.colour).Bold(true).Render(marked.glyph) + " ")
+				} else {
 					line.WriteString(outSetStyle.Render(cellOutSet) + " ")
 				}
 			}
 			lines = append(lines, line.String())
 		}
-		legend := outSetStyle.Render(cellOutSet) + pictureNoteStyle.Render(" a cell")
-		if marking {
-			legend = inSetStyle.Render(cellInSet) + pictureNoteStyle.Render(" "+name+"  ") + legend
+		var legend string
+		for _, marked := range marks {
+			legend += lipgloss.NewStyle().Foreground(marked.colour).Bold(true).Render(marked.glyph) +
+				pictureNoteStyle.Render(" "+marked.name+"  ")
 		}
-		if heated {
-			legend = hotStyle.Render(hotCell) + pictureNoteStyle.Render(" heat  ") + legend
-		}
-		return lines, legend
+		return lines, legend + outSetStyle.Render(cellOutSet) + pictureNoteStyle.Render(" a cell")
 	}
-	legend := pixelLegend(name, marking)
-	if heated {
-		if lipgloss.ColorProfile() == termenv.Ascii {
-			legend += pictureNoteStyle.Render(" · heat shows in colour, or as ◆ in the dots (z)")
-		} else {
-			legend = hotStyle.Render("■") + pictureNoteStyle.Render(" heat  ") + legend
+
+	colour := func(unit int) lipgloss.Color {
+		if marked, found := markOf(unit); found {
+			return marked.colour
 		}
+		return outSetColour
 	}
-	return layout.pixels(has, hot), legend
+	marked := func(unit int) bool { _, found := markOf(unit); return found }
+	if lipgloss.ColorProfile() == termenv.Ascii {
+		legend := pictureNoteStyle.Render("two to a character, one above the other")
+		if len(marks) == 1 {
+			legend = pictureNoteStyle.Render(marks[0].name + ": ▀ upper, ▄ lower, █ both")
+		} else if len(marks) > 1 {
+			legend = pictureNoteStyle.Render("marked cells: ▀ upper, ▄ lower, █ both; which kind shows in colour, or in the dots (z)")
+		}
+		return layout.pixels(marked, colour), legend
+	}
+	var legend string
+	for _, kind := range marks {
+		legend += lipgloss.NewStyle().Foreground(kind.colour).Render("■") + pictureNoteStyle.Render(" "+kind.name+"  ")
+	}
+	return layout.pixels(marked, colour), legend + outSetStyle.Render("■") + pictureNoteStyle.Render(" a cell")
 }
 
 // pixels draws two rows of units to each line of text: the upper half of each
 // character is a unit of the upper row, and the lower half the unit below it.
-// With colour, the colour of each half says whether its unit is in; without,
-// the shape of the character does.
-func (layout grid) pixels(has, hot func(int) bool) []string {
+// With colour, the colour of each half says how its unit is marked; without,
+// the shape of the character says whether it is.
+func (layout grid) pixels(marked func(int) bool, colour func(int) lipgloss.Color) []string {
 	plain := lipgloss.ColorProfile() == termenv.Ascii
-	colour := func(unit int) lipgloss.Color {
-		switch {
-		case hot(unit):
-			return hotColour
-		case has(unit):
-			return inSetColour
-		}
-		return outSetColour
-	}
 	var lines []string
 	for row := 0; row < layout.shownRows; row += 2 {
 		var line strings.Builder
@@ -431,7 +469,7 @@ func (layout grid) pixels(has, hot func(int) bool) []string {
 			if plain {
 				line.WriteString(map[[2]bool]string{
 					{true, true}: "█", {true, false}: "▀", {false, true}: "▄", {false, false}: " ",
-				}[[2]bool{has(upper), lowerExists && has(lower)}])
+				}[[2]bool{marked(upper), lowerExists && marked(lower)}])
 				continue
 			}
 			style := lipgloss.NewStyle().Foreground(colour(upper))
@@ -443,20 +481,6 @@ func (layout grid) pixels(has, hot func(int) bool) []string {
 		lines = append(lines, line.String())
 	}
 	return lines
-}
-
-func pixelLegend(name string, marking bool) string {
-	if lipgloss.ColorProfile() == termenv.Ascii {
-		if !marking {
-			return pictureNoteStyle.Render("two to a character, one above the other")
-		}
-		return pictureNoteStyle.Render(name + ": ▀ upper, ▄ lower, █ both")
-	}
-	legend := outSetStyle.Render("■") + pictureNoteStyle.Render(" a cell")
-	if marking {
-		legend = inSetStyle.Render("■") + pictureNoteStyle.Render(" "+name+"  ") + legend
-	}
-	return legend
 }
 
 // drawValues draws a space whose points hold several values: a character to a
@@ -523,4 +547,10 @@ func (layout grid) drawValues(space *value.Space, cells *value.CellSet) ([]strin
 		legend = pictureNoteStyle.Render(fmt.Sprintf("values by position, 1 to %d  ", space.Capacity)) + legend
 	}
 	return lines, legend, crowded
+}
+
+// combine joins two cell sets of the same volume.
+func combine(first, second value.CellSet) value.CellSet {
+	joined, _ := value.Binary(value.Add, first, second)
+	return joined.(value.CellSet)
 }

@@ -195,13 +195,20 @@ func (editor *Editor) panelEntries() []entry {
 		frame := point.Frames[depth]
 		innermost := depth == len(point.Frames)-1
 		heading := filepath.Base(editor.path)
-		if frame.Function != "" {
+		switch {
+		case frame.Function == "complete":
+			heading = fmt.Sprintf("completing, on line %d", frame.CallLine)
+		case frame.Function != "":
 			heading = fmt.Sprintf("%s (called on line %d)", frame.Function, frame.CallLine)
 		}
 		entries = append(entries, entry{heading: true, text: heading})
 		if innermost && point.Result != nil {
 			result := *point.Result
-			entries = append(entries, entry{text: "returns " + result.Type + " = " + result.Text, name: point.Name,
+			label := "returns "
+			if point.Kind == eval.Answered {
+				label = "answer: "
+			}
+			entries = append(entries, entry{text: label + result.Type + " = " + result.Text, name: point.Name,
 				shown: &result, current: true})
 		}
 		for index := range frame.Values {
@@ -210,8 +217,14 @@ func (editor *Editor) panelEntries() []entry {
 			if shown.IsConst {
 				text = "const " + text
 			}
-			entries = append(entries, entry{text: text, name: shown.Name, shown: &shown,
-				current: innermost && point.Kind == eval.Bound && shown.Name == point.Name})
+			current := innermost && shown.Name == point.Name && (point.Kind == eval.Bound || point.Kind == eval.Contest)
+			if point.Kind == eval.Asking && shown.Name == "cue" {
+				current = innermost
+			}
+			if shown.Value.Type().Kind == value.StepKind {
+				text = shown.Text // a step is shown as what happened in it
+			}
+			entries = append(entries, entry{text: text, name: shown.Name, shown: &shown, current: current})
 		}
 	}
 	return entries
@@ -307,6 +320,15 @@ func (editor *Editor) debugMessage() string {
 		return fmt.Sprintf("line %d: %s returns %s", point.Line, point.Name, point.Result.Text)
 	case eval.Stopped:
 		return problemStyle.Render("stopped: " + point.Problem.Describe())
+	case eval.Asking:
+		frame := point.Frames[len(point.Frames)-1]
+		return fmt.Sprintf("line %d: completing the cue %s: s steps through each contest, n goes on to the answer",
+			point.Line, frame.Values[0].Text)
+	case eval.Contest:
+		step := point.Frames[len(point.Frames)-1].Values[0].Value.(value.Step)
+		return fmt.Sprintf("line %d, step %d of %d: %s", point.Line, step.Number, step.Of, step.Show())
+	case eval.Answered:
+		return fmt.Sprintf("line %d: the completion answers: %s", point.Line, point.Result.Text)
 	case eval.Finished:
 		return fmt.Sprintf("finished: every line has run (%s). N steps back, g goes to the start",
 			countOf(len(point.Frames[0].Values), "value"))

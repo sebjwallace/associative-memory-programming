@@ -36,6 +36,54 @@ type Result struct {
 	Ties      [][]Candidate // each a group of rivals equally supported, none of them taken
 	Heat      Heat
 	Version   int
+	Steps     []Step // how a completion went, contest by contest, so it can be stepped through
+}
+
+// Step is one step of a completion: a contest over the cue cells still open,
+// and what it settled; or, last, the cells nothing claimed. It records where
+// the completion stood afterwards, so each step can be shown as it was.
+type Step struct {
+	Volume      *Volume
+	Number      int
+	Of          int           // how many steps the completion took
+	Open        CellSet       // cue cells still open when the step began
+	Rivals      []Candidate   // every assembly claiming some of them, strongest first
+	Won         []Candidate   // what settled in this step
+	Ties        [][]Candidate // rivals held open in this step
+	Unexplained CellSet       // cue cells nothing claimed (the last step, if any are left)
+	Found       CellSet       // every cell of what has completed so far
+	Contested   CellSet       // heat from ties so far
+	Left        CellSet       // cue cells still open after this step
+}
+
+func (step Step) Type() Type { return Type{Kind: StepKind, Volume: step.Volume.Name} }
+
+// Show says what happened in the step: the outcome first, since a long list
+// of rivals may not all fit, then the cells contested and every rival's support.
+func (step Step) Show() string {
+	if step.Unexplained.Count() > 0 && len(step.Rivals) == 0 {
+		return fmt.Sprintf("nothing claims %s, so it is unexplained heat", step.Unexplained.Show())
+	}
+	var rivals []string
+	for _, rival := range step.Rivals {
+		fixed := ""
+		if rival.Assembly.Fixed {
+			fixed = "fixed, "
+		}
+		rivals = append(rivals, fmt.Sprintf("%s (%s%s)", rival.Assembly.Label(), fixed, counted(rival.Support, "cell", "cells")))
+	}
+	var outcome []string
+	for _, won := range step.Won {
+		outcome = append(outcome, won.Assembly.Label()+" settles")
+	}
+	for _, tie := range step.Ties {
+		var tied []string
+		for _, rival := range tie {
+			tied = append(tied, rival.Assembly.Label())
+		}
+		outcome = append(outcome, strings.Join(tied, " | ")+" tie, held open")
+	}
+	return fmt.Sprintf("%s, over %s; rivals: %s", strings.Join(outcome, ", "), step.Open.Show(), strings.Join(rivals, ", "))
 }
 
 func (result Result) Type() Type { return ResultType(result.Volume.Name) }
@@ -173,11 +221,17 @@ func (volume *Volume) Complete(cue CellSet) Result {
 	result := Result{Asked: "complete", Volume: volume, Cue: cue, Version: volume.Version()}
 	remaining := cue
 	contested := emptyCellSet(volume)
+	found := emptyCellSet(volume)
 	for remaining.Count() > 0 {
 		contest := volume.rivals(remaining)
 		if len(contest) == 0 {
 			break
 		}
+		step := Step{Volume: volume, Number: len(result.Steps) + 1, Open: remaining, Unexplained: emptyCellSet(volume)}
+		for _, rival := range contest {
+			step.Rivals = append(step.Rivals, volume.candidate(rival, cue))
+		}
+		completedBefore, tiesBefore := len(result.Completed), len(result.Ties)
 		best := contest[:1]
 		for _, other := range contest[1:] {
 			if other.assembly.Fixed == best[0].assembly.Fixed && other.support == best[0].support {
@@ -225,6 +279,20 @@ func (volume *Volume) Complete(cue CellSet) Result {
 			contested = combine(contested, claimed, func(left, right uint64) uint64 { return left | right })
 		}
 		remaining = combine(remaining, settled, func(left, right uint64) uint64 { return left &^ right })
+		step.Won = append([]Candidate(nil), result.Completed[completedBefore:]...)
+		step.Ties = append([][]Candidate(nil), result.Ties[tiesBefore:]...)
+		for _, won := range step.Won {
+			found = combine(found, won.Assembly.Cells, func(left, right uint64) uint64 { return left | right })
+		}
+		step.Found, step.Contested, step.Left = found, contested, remaining
+		result.Steps = append(result.Steps, step)
+	}
+	if remaining.Count() > 0 {
+		result.Steps = append(result.Steps, Step{Volume: volume, Number: len(result.Steps) + 1, Open: remaining,
+			Unexplained: remaining, Found: found, Contested: contested, Left: emptyCellSet(volume)})
+	}
+	for index := range result.Steps {
+		result.Steps[index].Of = len(result.Steps)
 	}
 	result.Heat = Heat{volume: volume, Unexplained: remaining, Contested: contested}
 	return result

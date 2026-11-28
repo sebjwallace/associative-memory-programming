@@ -61,6 +61,7 @@ type valueReport struct {
 	Encodings []encodingReport `json:"encodings,omitempty"`
 	Assembly  *assemblyReport  `json:"assembly,omitempty"`
 	Result    *resultReport    `json:"result,omitempty"`
+	Step      *stepReport      `json:"step,omitempty"`
 	Heat      *heatReport      `json:"heat,omitempty"`
 }
 
@@ -89,11 +90,47 @@ type resultReport struct {
 	Version   int                 `json:"version"`
 }
 
+// stepReport is one step of a completion, as a trace records it: the contest
+// over the cue cells still open, every rival's support, what settled, what
+// tied, and where the completion stood afterwards.
+type stepReport struct {
+	Number      int                 `json:"number"`
+	Of          int                 `json:"of"`
+	Open        []int               `json:"open"`
+	Rivals      []candidateReport   `json:"rivals"`
+	Settled     []candidateReport   `json:"settled"`
+	Ties        [][]candidateReport `json:"ties"`
+	Unexplained []int               `json:"unexplained"`
+	Found       []int               `json:"found"`
+	Contested   []int               `json:"contested"`
+	StillOpen   []int               `json:"still_open"`
+}
+
+func describeStep(step value.Step) *stepReport {
+	candidates := func(found []value.Candidate) []candidateReport {
+		reports := []candidateReport{}
+		for _, candidate := range found {
+			reports = append(reports, candidateReport{candidate.Assembly.Number, candidate.Assembly.Name, candidate.Given,
+				candidate.Recalled, candidate.Support})
+		}
+		return reports
+	}
+	report := &stepReport{Number: step.Number, Of: step.Of, Open: append([]int{}, step.Open.Indexes()...),
+		Rivals: candidates(step.Rivals), Settled: candidates(step.Won), Ties: [][]candidateReport{},
+		Unexplained: append([]int{}, step.Unexplained.Indexes()...), Found: append([]int{}, step.Found.Indexes()...),
+		Contested: append([]int{}, step.Contested.Indexes()...), StillOpen: append([]int{}, step.Left.Indexes()...)}
+	for _, tie := range step.Ties {
+		report.Ties = append(report.Ties, candidates(tie))
+	}
+	return report
+}
+
 type candidateReport struct {
 	Assembly int    `json:"assembly"` // its number in the volume's structure
 	Name     string `json:"name,omitempty"`
 	Given    int    `json:"given"`
 	Recalled int    `json:"recalled"`
+	Support  int    `json:"support"` // cue cells it accounted for in its contest
 }
 
 type heatReport struct {
@@ -108,7 +145,7 @@ func describeHeat(heat value.Heat) heatReport {
 
 func describeResult(result value.Result) *resultReport {
 	candidate := func(found value.Candidate) candidateReport {
-		return candidateReport{found.Assembly.Number, found.Assembly.Name, found.Given, found.Recalled}
+		return candidateReport{found.Assembly.Number, found.Assembly.Name, found.Given, found.Recalled, found.Support}
 	}
 	report := &resultReport{Asked: result.Asked, Completed: []candidateReport{}, Ties: [][]candidateReport{},
 		Settled: result.Settled(), Heat: describeHeat(result.Heat), Cue: append([]int{}, result.Cue.Indexes()...),
@@ -345,6 +382,8 @@ func describeDrawable(report *valueReport, shown value.Value, version int) {
 		report.Assembly = &assembly
 	case value.Result:
 		report.Result = describeResult(shown)
+	case value.Step:
+		report.Step = describeStep(shown)
 	case value.Heat:
 		heat := describeHeat(shown)
 		report.Heat = &heat
