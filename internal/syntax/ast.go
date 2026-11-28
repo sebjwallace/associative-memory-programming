@@ -1,0 +1,101 @@
+package syntax
+
+// File is a whole AMP source file: its declarations, in order.
+type File struct {
+	Declarations []*Declaration
+}
+
+// Declaration names a value: let name: Type = value, or the same with const.
+type Declaration struct {
+	Keyword Token // let or const
+	Name    Token
+	Type    *TypeExpr
+	Value   Expr
+}
+
+// IsConst reports whether the value must be known before the program runs.
+func (declaration *Declaration) IsConst() bool {
+	return declaration.Keyword.Text == "const"
+}
+
+func (declaration *Declaration) Start() Pos { return declaration.Keyword.Start }
+func (declaration *Declaration) End() Pos   { return declaration.Value.End() }
+
+// TypeExpr is a written type: a name, and parameters in square brackets for
+// types that have them, as in CellSet[fruit].
+type TypeExpr struct {
+	Name       Token
+	Parameters []Token
+	Close      Token // the ], when there are parameters
+}
+
+func (typeExpr *TypeExpr) Start() Pos { return typeExpr.Name.Start }
+func (typeExpr *TypeExpr) End() Pos {
+	if len(typeExpr.Parameters) > 0 {
+		return typeExpr.Close.End
+	}
+	return typeExpr.Name.End
+}
+
+// Expr is an expression: something that has a value.
+type Expr interface {
+	Start() Pos
+	End() Pos
+}
+
+// Literal is a value written out: an Int, Ratio, Text or Bool.
+type Literal struct {
+	Token Token
+}
+
+// NameRef uses a declared value by its name.
+type NameRef struct {
+	Name Token
+}
+
+// Unary is an operator before one value: -size.
+type Unary struct {
+	Operator Token
+	Operand  Expr
+}
+
+// Binary is an operator between two values: size * count.
+type Binary struct {
+	Left     Expr
+	Operator Token
+	Right    Expr
+}
+
+// Group is an expression in parentheses.
+type Group struct {
+	Open  Token
+	Inner Expr
+	Close Token
+}
+
+// Call calls a function or constructs a value: Ratio(1, 50).
+type Call struct {
+	Callee    Token
+	Arguments []Argument
+	Close     Token
+}
+
+// Argument is one value passed in a call, with its label if it has one, as in
+// size: 64.
+type Argument struct {
+	Label *Token
+	Value Expr
+}
+
+func (literal *Literal) Start() Pos { return literal.Token.Start }
+func (literal *Literal) End() Pos   { return literal.Token.End }
+func (name *NameRef) Start() Pos    { return name.Name.Start }
+func (name *NameRef) End() Pos      { return name.Name.End }
+func (unary *Unary) Start() Pos     { return unary.Operator.Start }
+func (unary *Unary) End() Pos       { return unary.Operand.End() }
+func (binary *Binary) Start() Pos   { return binary.Left.Start() }
+func (binary *Binary) End() Pos     { return binary.Right.End() }
+func (group *Group) Start() Pos     { return group.Open.Start }
+func (group *Group) End() Pos       { return group.Close.End }
+func (call *Call) Start() Pos       { return call.Callee.Start }
+func (call *Call) End() Pos         { return call.Close.End }

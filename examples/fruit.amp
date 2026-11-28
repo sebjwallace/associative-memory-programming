@@ -1,0 +1,16 @@
+// fruit.amp: the first lines of an AMP program.
+// Hand-tuned numbers are named constants, so every tuning choice is visible.
+const cells_per_word: Int = 4
+const fruit_count: Int = 200
+
+let fruit: Volume = Volume(size: fruit_count * cells_per_word, density: 1% to 3%)
+let words: Encoder = Encoder(split: "word", cells: 1)
+let apple_cue: CellSet[fruit] = fruit{words{"apple"}}
+
+let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed
+
+fn find_fruit(fruit: Volume, words: Encoder, cue_text: Text) -> Result[fruit] {
+   let fruit_cue: CellSet[fruit] = fruit{words.encode(cue_text)}
+   let fruit_completion: Result[fruit] = complete(fruit, fruit_cue)
+   return fruit_completion
+}
