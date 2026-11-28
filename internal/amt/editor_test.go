@@ -1,6 +1,7 @@
 package amt
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,5 +288,68 @@ func TestTypeProblemsShowAsYouType(t *testing.T) {
 	press(editor, "i", "let apple_count: Int = 2%")
 	if !strings.Contains(editor.View(), "declared as Int, but its value is a Ratio") {
 		t.Errorf("a type problem should show while typing:\n%s", editor.View())
+	}
+}
+
+func TestOutputScrollsInOutputMode(t *testing.T) {
+	var text strings.Builder
+	for index := 1; index <= 20; index++ {
+		fmt.Fprintf(&text, "let apple_%d: Int = %d\n", index, index*10)
+	}
+	editor := openEditor(t, text.String()) // 12 rows high: the pane gets 6, so 5 values show
+	press(editor, ":run", "<enter>")
+	view := editor.View()
+	if !strings.Contains(view, "lines 1–5 of 20") || strings.Contains(view, "apple_6:") {
+		t.Errorf("a long output should show its first lines and say how many there are:\n%s", view)
+	}
+	press(editor, "<tab>")
+	if editor.mode != outputMode || !strings.Contains(editor.View(), "OUTPUT") {
+		t.Fatalf("tab should move into the output, got %v", editor.mode)
+	}
+	press(editor, "jjjjjj")
+	view = editor.View()
+	if !strings.Contains(view, "apple_7: Int  = 70") || !strings.Contains(view, "lines 3–7 of 20") ||
+		!strings.Contains(view, "output line 7 of 20") {
+		t.Errorf("moving down should scroll the output to keep the selection in view:\n%s", view)
+	}
+	press(editor, "G")
+	if !strings.Contains(editor.View(), "apple_20: Int = 200") || strings.Contains(editor.View(), "apple_15:") {
+		t.Errorf("G should go to the last line:\n%s", editor.View())
+	}
+	press(editor, "g")
+	if !strings.Contains(editor.View(), "apple_1: Int  = 10") {
+		t.Errorf("g should go back to the first line:\n%s", editor.View())
+	}
+	press(editor, "<tab>")
+	if editor.mode != normalMode {
+		t.Errorf("tab again should return to the text, got %v", editor.mode)
+	}
+	press(editor, "j")
+	if editor.line != 1 {
+		t.Errorf("back in the text, j should move the text cursor, got line %d", editor.line+1)
+	}
+}
+
+func TestTabWithoutOutputExplains(t *testing.T) {
+	editor := openEditor(t, "let apple_count: Int = 3\n")
+	press(editor, "<tab>")
+	if editor.mode != normalMode || !strings.Contains(editor.message, ":run makes some") {
+		t.Errorf("tab with no output should explain, got mode %v, message %q", editor.mode, editor.message)
+	}
+}
+
+func TestOutputSaysWhenTheTextHasChanged(t *testing.T) {
+	editor := openEditor(t, "let apple_count: Int = 3\n")
+	press(editor, ":run", "<enter>")
+	if strings.Contains(editor.View(), "has changed since") {
+		t.Errorf("fresh output should not say it is out of date")
+	}
+	press(editor, "x")
+	if !strings.Contains(editor.View(), "the text has changed since: :run again") {
+		t.Errorf("after an edit, the output should say it is out of date:\n%s", editor.View())
+	}
+	press(editor, "u")
+	if strings.Contains(editor.View(), "has changed since") {
+		t.Errorf("undoing back to the text that ran should make the output current again")
 	}
 }

@@ -29,6 +29,7 @@ const (
 	insertMode
 	commandMode
 	searchMode
+	outputMode // moving through the output pane
 )
 
 func (current mode) String() string {
@@ -39,6 +40,8 @@ func (current mode) String() string {
 		return "COMMAND"
 	case searchMode:
 		return "SEARCH"
+	case outputMode:
+		return "OUTPUT"
 	}
 	return "NORMAL"
 }
@@ -166,6 +169,8 @@ func (editor *Editor) key(message tea.KeyMsg) tea.Cmd {
 		editor.insertKey(message)
 	case commandMode, searchMode:
 		command = editor.lineKey(message)
+	case outputMode:
+		command = editor.outputKey(message)
 	}
 	editor.settleCursor()
 	return command
@@ -233,6 +238,12 @@ func (editor *Editor) normalKey(key tea.KeyMsg) tea.Cmd {
 	case ":":
 		editor.mode = commandMode
 		editor.input = nil
+	case "tab":
+		if editor.output == nil {
+			editor.message = "there is no output to move to yet: :run makes some"
+		} else {
+			editor.mode = outputMode
+		}
 	case "ctrl+c":
 		editor.message = "to quit, type :q (or :q! to quit without saving)"
 	}
@@ -341,6 +352,7 @@ func (editor *Editor) runCommand(command string) tea.Cmd {
 		editor.run()
 	case "close":
 		editor.output = nil
+		editor.mode = normalMode
 	case "wq", "x":
 		if editor.save() {
 			return tea.Quit

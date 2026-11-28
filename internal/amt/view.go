@@ -36,6 +36,7 @@ var (
 		insertMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("2")).Foreground(lipgloss.Color("0")),
 		commandMode: lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0")),
 		searchMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0")),
+		outputMode:  lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("5")).Foreground(lipgloss.Color("15")),
 	}
 	problemStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	hintKeyStyle = lipgloss.NewStyle().Bold(true)
@@ -191,6 +192,9 @@ func (editor *Editor) statusLine() string {
 		problems = fmt.Sprintf("%d problems", count)
 	}
 	right := fmt.Sprintf(" %s   line %d, col %d ", problems, editor.line+1, editor.col+1)
+	if editor.mode == outputMode {
+		right = fmt.Sprintf(" %s   output line %d of %d ", problems, editor.output.selected+1, len(editor.output.lines))
+	}
 	if editor.pendingKey != "" {
 		right = " " + editor.pendingKey + "…" + right
 	}
@@ -237,11 +241,16 @@ var hints = map[mode][][2]string{
 	insertMode:  {{"esc", "normal mode"}, {"tab", "indent"}, {"", "type to write"}},
 	commandMode: {{"run", "run"}, {"close", "close output"}, {"w", "save"}, {"q", "quit"}, {"wq", "save and quit"}, {"q!", "quit without saving"}, {"esc", "cancel"}},
 	searchMode:  {{"enter", "find"}, {"esc", "cancel"}, {"", "then n finds the next"}},
+	outputMode:  {{"jk", "move"}, {"g", "top"}, {"G", "bottom"}, {"tab", "back to text"}, {":", "command"}},
 }
 
 func (editor *Editor) hintLine() string {
 	var parts []string
-	for _, hint := range hints[editor.mode] {
+	shown := hints[editor.mode]
+	if editor.mode == normalMode && editor.output != nil {
+		shown = append([][2]string{{"tab", "output"}}, shown...)
+	}
+	for _, hint := range shown {
 		if hint[0] == "" {
 			parts = append(parts, hintStyle.Render(hint[1]))
 			continue
