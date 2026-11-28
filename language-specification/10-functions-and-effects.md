@@ -42,6 +42,11 @@ fn find_fruit(fruit: Volume, words: Encoder, cue_text: Text) -> Result[fruit] {
 
 Writing into a volume that was not marked `mut`, or calling a function that does, would be an error.
 
+**As built:** the top of a file owns the volumes it declares, and may write to them. Inside a function, a volume may be
+written to only if it is a parameter marked `mut`, or a volume the function made itself. Passing a volume to a
+parameter marked `mut` is writing to it, so the caller must be allowed to write to it too. `mut` is refused on anything
+but a volume or space, since values never change.
+
 ## 10.3 Contracts on functions
 
 **In progress.** Following SPARK, Dafny and Verus, a function may state conditions checked every time it runs:

@@ -29,6 +29,13 @@ let apple_is_fixed: Bool = apple.fixed
 let apple_source: Source = apple.source           // where it came from
 ```
 
+**As built.** A volume's structure is a record that only grows: each assembly is numbered in the order it was
+written, and the record as it stood after any write can be read back (the volume's *version*: how many assemblies it
+held). An assembly binds at least one cell, and no more cells than its volume's highest density lets be active at once,
+since otherwise it could never be wholly active. Both are checked before running where what it binds is known, and when
+it is written otherwise. *(The second rule is proposed by the implementation; the owner to confirm.)* Assemblies are
+written into volumes only: whether structure forms in a space is open (chapter 13.11), and writing into one is refused.
+
 ## 7.3 Writing structure
 
 **Stable in meaning; the verb is in progress.** The one statement that puts structure into a volume returns the new
@@ -47,6 +54,9 @@ let red_things: Assembly[fruit] = write fruit <apple.cells & cherry.cells>
 - Labels must say which encoder they come from: either each label in full (`<words{"apple"}, words{"red"}>`) or the
   encoder named once for the statement with `using`. Which form the language keeps is **in progress**.
 - Writing changes the substrate, so it is only allowed on a volume the function may change (chapter 10).
+- **As built:** both forms of label are accepted, `using` and each label in full, until the owner chooses one. The
+  brackets may also hold encodings and cell sets of the volume, all joined into the cells the assembly binds. Inside
+  them, values are read without comparisons, so `>` always closes the assembly (chapter 2.6).
 
 ## 7.4 `fixed`
 
@@ -138,6 +148,11 @@ The proposal:
   records which procedure formed it and from what.
 - **Tooling warns** where a procedure that appears to learn writes structure from literals in the code, branches on
   particular content, or uses bare numbers as settings.
+
+**As built:** every assembly's source records where it was written and, if a function wrote it, which function and the
+line it was called from (`written on line 139, in learn_shared (called on line 142)`). Every assembly is honestly
+*written* for now: all input still comes from text in the program itself, so there is no input yet from which structure
+could be learnt. Tracking cells' origins, and the learnt and mixed classes, wait on input from outside the program.
 
 ```
 fn learn_by_overlap(fruit: mut Volume, words: Encoder, line_text: Text) -> List[Assembly[fruit]] {
