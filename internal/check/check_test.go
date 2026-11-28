@@ -171,7 +171,7 @@ func TestParseProblems(t *testing.T) {
 	expectProblem(t, "let apple_count: Int = 3 4", source.Parsing, 1, 26, "should end here")
 	expectProblem(t, "let apple_count: Int = (3 + 4", source.Parsing, 1, 30, "expected ) to close")
 	expectProblem(t, "let small: Bool = 1 < 2 < 3", source.Parsing, 1, 25, "can't be chained")
-	expectProblem(t, "fn find() -> Int { return 1 }", source.Parsing, 1, 1, "fn isn't built yet")
+	expectProblem(t, "test apple_count { }", source.Parsing, 1, 1, "test isn't built yet")
 	expectProblem(t, "apple_count", source.Parsing, 1, 1, "expected a declaration")
 	expectProblem(t, "let apple: Int = fruit{3}", source.Parsing, 1, 23, "picks cells in a volume")
 	expectProblem(t, "let share: Ratio = 2% to 10%", source.Parsing, 1, 23, "comes with volumes")
@@ -193,5 +193,102 @@ func TestLexProblemsAreNotRepeatedByTheParser(t *testing.T) {
 	_, problems := Source("let half: Ratio = 0.5\nlet apple_count: Int = 3")
 	if len(problems) != 1 || problems[0].Stage != source.Lexing {
 		t.Errorf("expected only the lexer's problem, got %v", problems)
+	}
+}
+
+func TestFunctions(t *testing.T) {
+	expectValues(t, `
+const cells_per_word: Int = 4
+
+// A function can be called before it is declared.
+let fruit_cells: Int = cells_for(200)
+let share: Ratio = share_of(3, 4)
+let both_red: Bool = same_colour("red", "red")
+
+fn cells_for(fruit_count: Int) -> Int {
+   return fruit_count * cells_per_word
+}
+
+fn share_of(part: Int, whole: Int) -> Ratio {
+   let exact_share: Ratio = Ratio(part, whole)
+   let as_percent: Ratio = exact_share * Ratio(1, 1)
+   return as_percent
+}
+
+fn same_colour(first_colour: Text, second_colour: Text) -> Bool {
+   return first_colour == second_colour
+}
+
+fn double_cells(fruit_count: Int) -> Int {
+   return cells_for(fruit_count) * 2
+}
+
+let doubled: Int = double_cells(10)
+`, map[string]string{
+		"fruit_cells": "Int = 800",
+		"share":       "Ratio = 3/4 (75%)",
+		"both_red":    "Bool = true",
+		"doubled":     "Int = 80",
+	})
+}
+
+func TestFunctionProblems(t *testing.T) {
+	const double = "fn double(count: Int) -> Int {\n   return count * 2\n}\n"
+	expectProblem(t, double+"let total: Int = double(1, 2)", source.Checking, 4, 18, "double takes 1 value (count: Int), but this call gives 2")
+	expectProblem(t, double+"let total: Int = double(2%)", source.Checking, 4, 25, "double's parameter count is an Int, but this is a Ratio")
+	expectProblem(t, double+"let total: Ratio = double(2)", source.Checking, 4, 20, "declared as Ratio, but its value is an Int")
+	expectProblem(t, double+"let total: Int = double(count: 2)", source.Checking, 4, 25, "in order, without labels")
+	expectProblem(t, double+"let total: Int = double", source.Checking, 4, 18, "double is a function: to use it, call it")
+	expectProblem(t, double+"const total: Int = double(2)", source.Checking, 4, 20, "consts can't call functions yet")
+	expectProblem(t, double+"fn double(count: Int) -> Int {\n   return count\n}", source.Checking, 4, 4, "already declared on line 1")
+	expectProblem(t, double+"let double: Int = 2", source.Checking, 4, 5, "already the name of a function")
+	expectProblem(t, "let total: Int = halve(2)", source.Checking, 1, 18, "no function called halve")
+
+	expectProblem(t, "fn double(count: Int) -> Int {\n   return count * 2%\n}", source.Checking, 2, 11, "can't multiply an Int and a Ratio")
+	expectProblem(t, "fn double(count: Int) -> Ratio {\n   return count * 2\n}", source.Checking, 2, 11, "double returns a Ratio, but this is an Int")
+	expectProblem(t, "let apple_count: Int = 3\nfn double(count: Int) -> Int {\n   return apple_count * 2\n}", source.Checking, 3, 11,
+		"pass it in as a parameter")
+	expectProblem(t, "fn double(count: Int, count: Int) -> Int {\n   return count\n}", source.Checking, 1, 23, "two parameters called count")
+	expectProblem(t, "const count: Int = 1\nfn double(count: Int) -> Int {\n   return count\n}", source.Checking, 2, 11, "already the name of a const")
+	expectProblem(t, "fn double(count: mut Int) -> Int {\n   return count\n}", source.Checking, 1, 18, "mut marks a volume")
+	expectProblem(t, "fn double(count: Int) -> Int {\n   let total: Int = later + 1\n   let later: Int = 2\n   return total\n}",
+		source.Checking, 2, 21, "before it is declared, on line 3")
+}
+
+func TestFunctionsCantRepeatYet(t *testing.T) {
+	expectProblem(t, "fn forever(count: Int) -> Int {\n   return forever(count)\n}", source.Checking, 2, 11,
+		"forever goes round in a loop (forever calls forever)")
+	expectProblem(t, "fn ping(count: Int) -> Int {\n   return pong(count)\n}\nfn pong(count: Int) -> Int {\n   return ping(count)\n}",
+		source.Checking, 5, 11, "(ping calls pong calls ping)")
+}
+
+func TestFunctionParseProblems(t *testing.T) {
+	expectProblem(t, "fn double(count: Int) -> Int {\n   let total: Int = count * 2\n}", source.Parsing, 3, 1, "ends without returning a value")
+	expectProblem(t, "fn double(count: Int) -> Int {\n   return count\n   let after: Int = 1\n}", source.Parsing, 3, 4, "nothing can follow it")
+	expectProblem(t, "fn double(count) -> Int {\n   return count\n}", source.Parsing, 1, 16, "every parameter's type is written out")
+	expectProblem(t, "fn double(count: Int) {\n   return count\n}", source.Parsing, 1, 23, "every return type is written out")
+	expectProblem(t, "fn double(count: Int) -> Int {\n   const two: Int = 2\n   return count\n}", source.Parsing, 2, 4, "a const belongs at the top")
+	expectProblem(t, "fn Double(count: Int) -> Int {\n   return count\n}", source.Parsing, 1, 4, "named as actions")
+}
+
+func TestABrokenFunctionIsSkippedWhole(t *testing.T) {
+	text := "fn double(count: Int) -> Int {\n   let total: Int = = 2\n   let more: Int = 1\n   return total\n}\nlet apple_count: Int = 3"
+	program, problems := Source(text)
+	if len(problems) != 1 {
+		t.Fatalf("expected one problem, got %v", problems)
+	}
+	if len(program.Declarations) != 1 || program.Declarations[0].Syntax.Name.Text != "apple_count" {
+		t.Errorf("the declaration after the broken function should still be read")
+	}
+}
+
+func TestFailuresInsideFunctionsStopTheRun(t *testing.T) {
+	program, problems := Source("fn share_of(part: Int, whole: Int) -> Ratio {\n   return Ratio(part, whole)\n}\nlet share: Ratio = share_of(1, 0)")
+	if len(problems) > 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	_, problem := program.Run()
+	if problem == nil || problem.Start.Line != 2 || !strings.Contains(problem.Message, "can't be 0") {
+		t.Errorf("expected the failure inside share_of, on line 2, got %v", problem)
 	}
 }

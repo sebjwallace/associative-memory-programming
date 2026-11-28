@@ -20,9 +20,7 @@ func Parse(tokens []Token) (*File, []source.Problem) {
 	}
 	file := &File{}
 	for parser.peek().Kind != EndOfFile {
-		if declaration := parser.topLevel(); declaration != nil {
-			file.Declarations = append(file.Declarations, declaration)
-		}
+		parser.topLevel(file)
 	}
 	return file, parser.problems
 }
@@ -80,49 +78,61 @@ func startsDeclaration(token Token) bool {
 	return false
 }
 
-func (parser *parser) topLevel() (declaration *Declaration) {
+// topLevel reads one declaration or function into the file. If it can't be
+// read, the problem is reported and reading moves on past it.
+func (parser *parser) topLevel(file *File) {
+	startIndex := parser.current
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if _, isFailure := recovered.(failure); !isFailure {
 				panic(recovered)
 			}
-			declaration = nil
-			parser.skipToNextDeclaration()
+			parser.skipPast(startIndex)
 		}
 	}()
 
 	start := parser.peek()
 	switch {
 	case start.Kind == Keyword && (start.Text == "let" || start.Text == "const"):
-		return parser.declaration()
-	case start.Kind == Keyword && (start.Text == "fn" || start.Text == "test"):
-		parser.fail(start, fmt.Sprintf("%s isn't built yet: so far a program can only declare values with let and const", start.Text))
+		file.Declarations = append(file.Declarations, parser.declaration(false))
+		return
+	case start.Kind == Keyword && start.Text == "fn":
+		file.Functions = append(file.Functions, parser.function())
+		return
+	case start.Kind == Keyword && start.Text == "test":
+		parser.fail(start, "test isn't built yet: so far a program declares values with let and const, and functions with fn")
 	}
-	parser.fail(start, "expected a declaration (let or const), but found "+describe(start))
-	return nil
+	parser.fail(start, "expected a declaration (let, const or fn), but found "+describe(start))
 }
 
-// skipToNextDeclaration passes over the rest of something that couldn't be
-// read, including any braces it opened.
-func (parser *parser) skipToNextDeclaration() {
+// skipPast passes over everything that couldn't be read, from the token at
+// startIndex: up to the next declaration, and past any braces it opened, so a
+// broken function is skipped whole.
+func (parser *parser) skipPast(startIndex int) {
+	parser.current = startIndex
 	parser.advance()
 	depth := 0
 	for parser.peek().Kind != EndOfFile {
 		token := parser.peek()
-		switch token.Kind {
-		case LeftBrace:
+		switch {
+		case token.Kind == LeftBrace:
 			depth++
-		case RightBrace:
-			depth = max(0, depth-1)
-		}
-		if depth == 0 && startsDeclaration(token) {
+		case token.Kind == RightBrace && depth > 0:
+			depth--
+			if depth == 0 {
+				parser.advance()
+				return
+			}
+		case depth == 0 && startsDeclaration(token):
 			return
 		}
 		parser.advance()
 	}
 }
 
-func (parser *parser) declaration() *Declaration {
+// declaration reads let or const. Inside a function, the body's next
+// statement or its closing } may follow.
+func (parser *parser) declaration(insideFunction bool) *Declaration {
 	keyword := parser.advance()
 	name := parser.peek()
 	if name.Kind == TypeName {
@@ -134,10 +144,68 @@ func (parser *parser) declaration() *Declaration {
 	parser.expect(Assign, fmt.Sprintf("expected = and then the value of %s", name.Text))
 	value := parser.expression()
 
-	if next := parser.peek(); next.Kind != EndOfFile && !startsDeclaration(next) {
+	next := parser.peek()
+	ends := next.Kind == EndOfFile || startsDeclaration(next)
+	if insideFunction {
+		ends = next.Kind == RightBrace || (next.Kind == Keyword && (next.Text == "let" || next.Text == "return"))
+	}
+	if !ends {
 		parser.fail(next, fmt.Sprintf("the value of %s should end here, but %s follows%s", name.Text, describe(next), notYet(next)))
 	}
 	return &Declaration{Keyword: keyword, Name: name, Type: typeExpr, Value: value}
+}
+
+func (parser *parser) function() *Function {
+	function := &Function{Keyword: parser.advance()}
+	name := parser.peek()
+	if name.Kind == TypeName {
+		parser.fail(name, fmt.Sprintf("%s is written like a type: functions are named as actions, in lowercase_with_underscores", name.Text))
+	}
+	function.Name = parser.expect(Name, "expected the function's name after fn")
+	parser.expect(LeftParen, fmt.Sprintf("expected ( and then the parameters of %s", name.Text))
+	for parser.peek().Kind != RightParen {
+		parameter := Parameter{}
+		parameter.Name = parser.expect(Name, "expected a parameter's name")
+		parser.expect(Colon, fmt.Sprintf("expected : and then the type of %s, because every parameter's type is written out", parameter.Name.Text))
+		if parser.peek().Kind == Keyword && parser.peek().Text == "mut" {
+			marker := parser.advance()
+			parameter.Mut = &marker
+		}
+		parameter.Type = parser.typeExpr()
+		function.Parameters = append(function.Parameters, parameter)
+		if parser.peek().Kind != Comma {
+			break
+		}
+		parser.advance()
+	}
+	parser.expect(RightParen, "expected , or ) after a parameter")
+	parser.expect(Arrow, fmt.Sprintf("expected -> and then the type %s returns, because every return type is written out", name.Text))
+	function.ReturnType = parser.typeExpr()
+	parser.expect(LeftBrace, fmt.Sprintf("expected { to begin the body of %s", name.Text))
+
+	for {
+		next := parser.peek()
+		switch {
+		case next.Kind == Keyword && next.Text == "let":
+			function.Body = append(function.Body, parser.declaration(true))
+			continue
+		case next.Kind == Keyword && next.Text == "return":
+			function.Return = parser.advance()
+			function.Result = parser.expression()
+			if after := parser.peek(); after.Kind != RightBrace {
+				parser.fail(after, fmt.Sprintf("return ends %s, so nothing can follow it but }, but %s follows%s",
+					name.Text, describe(after), notYet(after)))
+			}
+			function.Close = parser.advance()
+			return function
+		case next.Kind == Keyword && next.Text == "const":
+			parser.fail(next, "a const belongs at the top of the file, where it is known before the program runs: inside a function, use let")
+		case next.Kind == RightBrace:
+			parser.fail(next, fmt.Sprintf("%s ends without returning a value: its last line should be return, with a %s",
+				name.Text, function.ReturnType.Name.Text))
+		}
+		parser.fail(next, fmt.Sprintf("expected let or return in the body of %s, but found %s%s", name.Text, describe(next), notYet(next)))
+	}
 }
 
 func (parser *parser) typeExpr() *TypeExpr {

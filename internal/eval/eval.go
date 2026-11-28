@@ -14,6 +14,18 @@ import (
 // Values maps names to the values declared so far.
 type Values map[string]value.Value
 
+// Functions maps names to the functions a program declares.
+type Functions map[string]*syntax.Function
+
+// Scope is what an expression can see: the values declared so far around it,
+// the program's functions, and its constants (which are all a function's body
+// can see, besides its own parameters and lets).
+type Scope struct {
+	Values    Values
+	Functions Functions
+	Constants Values
+}
+
 // Operators maps operator tokens to the operators on values.
 var Operators = map[syntax.Kind]value.Operator{
 	syntax.Plus: value.Add, syntax.Minus: value.Subtract, syntax.Star: value.Multiply,
@@ -42,7 +54,7 @@ func Literal(token syntax.Token) (value.Value, error) {
 }
 
 // Expr works out the value of an expression from the values declared so far.
-func Expr(expr syntax.Expr, values Values) (value.Value, *source.Problem) {
+func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 	switch expr := expr.(type) {
 	case *syntax.Literal:
 		literal, literalError := Literal(expr.Token)
@@ -51,25 +63,25 @@ func Expr(expr syntax.Expr, values Values) (value.Value, *source.Problem) {
 		}
 		return literal, nil
 	case *syntax.NameRef:
-		found, known := values[expr.Name.Text]
+		found, known := scope.Values[expr.Name.Text]
 		if !known {
 			return nil, problemAt(expr, fmt.Sprintf("%s has no value yet", expr.Name.Text))
 		}
 		return found, nil
 	case *syntax.Group:
-		return Expr(expr.Inner, values)
+		return Expr(expr.Inner, scope)
 	case *syntax.Unary:
-		operand, problem := Expr(expr.Operand, values)
+		operand, problem := Expr(expr.Operand, scope)
 		if problem != nil {
 			return nil, problem
 		}
 		return value.Negate(operand), nil
 	case *syntax.Binary:
-		left, problem := Expr(expr.Left, values)
+		left, problem := Expr(expr.Left, scope)
 		if problem != nil {
 			return nil, problem
 		}
-		right, problem := Expr(expr.Right, values)
+		right, problem := Expr(expr.Right, scope)
 		if problem != nil {
 			return nil, problem
 		}
@@ -79,15 +91,15 @@ func Expr(expr syntax.Expr, values Values) (value.Value, *source.Problem) {
 		}
 		return result, nil
 	case *syntax.Call:
-		return call(expr, values)
+		return call(expr, scope)
 	}
 	return nil, problemAt(expr, "this expression can't be evaluated yet")
 }
 
-func call(expr *syntax.Call, values Values) (value.Value, *source.Problem) {
+func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 	var arguments []value.Value
 	for _, argument := range expr.Arguments {
-		argumentValue, problem := Expr(argument.Value, values)
+		argumentValue, problem := Expr(argument.Value, scope)
 		if problem != nil {
 			return nil, problem
 		}
@@ -100,7 +112,31 @@ func call(expr *syntax.Call, values Values) (value.Value, *source.Problem) {
 		}
 		return ratio, nil
 	}
-	return nil, problemAt(expr, fmt.Sprintf("%s can't be called yet", expr.Callee.Text))
+	function, known := scope.Functions[expr.Callee.Text]
+	if !known {
+		return nil, problemAt(expr, fmt.Sprintf("%s can't be called yet", expr.Callee.Text))
+	}
+	return Call(function, arguments, scope.Functions, scope.Constants)
+}
+
+// Call runs a function with the values it is given. Its body sees only its
+// parameters, its own lets and the program's constants.
+func Call(function *syntax.Function, arguments []value.Value, functions Functions, constants Values) (value.Value, *source.Problem) {
+	inner := Scope{Values: Values{}, Functions: functions, Constants: constants}
+	for name, constant := range constants {
+		inner.Values[name] = constant
+	}
+	for index, parameter := range function.Parameters {
+		inner.Values[parameter.Name.Text] = arguments[index]
+	}
+	for _, declaration := range function.Body {
+		worked, problem := Expr(declaration.Value, inner)
+		if problem != nil {
+			return nil, problem
+		}
+		inner.Values[declaration.Name.Text] = worked
+	}
+	return Expr(function.Result, inner)
 }
 
 func problemAt(expr syntax.Expr, message string) *source.Problem {
@@ -117,18 +153,24 @@ type Binding struct {
 // Run works out every declaration in order. A const already has its value; a
 // let is worked out now. If one fails, running stops there, because what
 // follows may depend on it, and the problem says why.
-func Run(declarations []Binding) ([]Binding, *source.Problem) {
-	values := Values{}
+func Run(declarations []Binding, functions Functions) ([]Binding, *source.Problem) {
+	constants := Values{}
+	for _, binding := range declarations {
+		if binding.Declaration.IsConst() {
+			constants[binding.Declaration.Name.Text] = binding.Value
+		}
+	}
+	scope := Scope{Values: Values{}, Functions: functions, Constants: constants}
 	var results []Binding
 	for _, binding := range declarations {
 		if binding.Value == nil {
-			worked, problem := Expr(binding.Declaration.Value, values)
+			worked, problem := Expr(binding.Declaration.Value, scope)
 			if problem != nil {
 				return results, problem
 			}
 			binding.Value = worked
 		}
-		values[binding.Declaration.Name.Text] = binding.Value
+		scope.Values[binding.Declaration.Name.Text] = binding.Value
 		results = append(results, binding)
 	}
 	return results, nil

@@ -1,16 +1,53 @@
-// fruit.amp: the first lines of an AMP program.
+// fruit.amp: one program that grows as AMP does.
+// Everything here runs today: open it in AMT and type :run to see every value.
+// As each part of the language is built, this file gains the lines that use it.
+
+// ── Constants ────────────────────────────────────────────────────────────────
 // Hand-tuned numbers are named constants, so every tuning choice is visible.
-const cells_per_word: Int = 4
+// A const is known before the program runs.
+
 const fruit_count: Int = 200
+const cells_per_word: Int = 4
+const lowest_density: Ratio = 1%
+const highest_density: Ratio = 3%
+const words_per_fruit: Int = 3        // a name, a colour and a taste
 
-let fruit: Volume = Volume(size: fruit_count * cells_per_word, density: 1% to 3%)
-let words: Encoder = Encoder(split: "word", cells: 1)
-let apple_cue: CellSet[fruit] = fruit{words{"apple"}}
+const fruit_cells: Int = fruit_count * cells_per_word
 
-let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed
+// ── Values ───────────────────────────────────────────────────────────────────
+// Every value's type is written out. Ratios are exact fractions: there is no
+// floating point, so the same program gives the same answer everywhere.
 
-fn find_fruit(fruit: Volume, words: Encoder, cue_text: Text) -> Result[fruit] {
-   let fruit_cue: CellSet[fruit] = fruit{words.encode(cue_text)}
-   let fruit_completion: Result[fruit] = complete(fruit, fruit_cue)
-   return fruit_completion
+let apple_line: Text = "apple red sweet"
+let cherry_line: Text = "cherry red sour"
+let lemon_line: Text = "lemon yellow sour"
+
+let density_spread: Ratio = highest_density - lowest_density
+let third: Ratio = Ratio(1, 3)
+let thirds_add_up: Bool = third + third + third == Ratio(1, 1)
+
+// ── Functions ────────────────────────────────────────────────────────────────
+// A function names an action, takes typed values, and returns a typed value.
+// It sees only what it is given, its own lets and the constants above.
+
+fn cells_for(word_count: Int) -> Int {
+   return word_count * cells_per_word
 }
+
+fn share_of(part: Int, whole: Int) -> Ratio {
+   return Ratio(part, whole)
+}
+
+fn fits_in_density(active_cells: Int) -> Bool {
+   let active_share: Ratio = share_of(active_cells, fruit_cells)
+   return active_share <= highest_density
+}
+
+let apple_cells: Int = cells_for(words_per_fruit)
+let apple_share: Ratio = share_of(apple_cells, fruit_cells)
+let apple_fits: Bool = fits_in_density(apple_cells)
+let same_line: Bool = apple_line == cherry_line
+
+// ── Coming next ──────────────────────────────────────────────────────────────
+// Volumes and cell sets (chapter 5): let fruit: Volume = Volume(size: fruit_cells, ...)
+// Then encoders, assemblies, and asking the volume what it knows.

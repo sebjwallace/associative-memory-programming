@@ -1,8 +1,33 @@
 package syntax
 
-// File is a whole AMP source file: its declarations, in order.
+// File is a whole AMP source file: its declarations and functions, each in
+// the order written.
 type File struct {
 	Declarations []*Declaration
+	Functions    []*Function
+}
+
+// Function is fn name(parameters) -> Type { body }. The body declares values
+// with let and ends by returning one.
+type Function struct {
+	Keyword    Token
+	Name       Token
+	Parameters []Parameter
+	ReturnType *TypeExpr
+	Body       []*Declaration
+	Return     Token // the return keyword
+	Result     Expr  // the value returned
+	Close      Token // the closing }
+}
+
+func (function *Function) Start() Pos { return function.Keyword.Start }
+func (function *Function) End() Pos   { return function.Close.End }
+
+// Parameter is one named, typed value a function is given.
+type Parameter struct {
+	Name Token
+	Mut  *Token // the mut marker, if written
+	Type *TypeExpr
 }
 
 // Declaration names a value: let name: Type = value, or the same with const.
