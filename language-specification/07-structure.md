@@ -35,7 +35,7 @@ let apple_source: Source = apple.source           // where it came from
 assembly. The proposed verb is `write`.
 
 ```
-let words: Encoder = Encoder(split: "word", cells: 4)
+let words: Encoder = Encoder(split: "word", cells: 4, labels: "apple red sweet cherry sour lemon yellow")
 let fruit: Volume = Volume(size: 256, density: 2% to 10%)
 
 let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed

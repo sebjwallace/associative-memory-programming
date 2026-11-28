@@ -114,6 +114,8 @@ let hi: CellSet[page] = page.at(1, 1) & page.of("h") + page.at(2, 1) & page.of("
 - Cell sets of spaces are `CellSet`s, with every operator of chapter 5. A cell set of a space and a cell set of a volume,
   or of another space, never mix.
 - Indexes work as in a volume, by the numbering of 13.4: `page{1}` is the first cell of the first point.
+- `space.lay(encodings, x, y, ...)` lays encodings along a row, one step to a point (chapter 6.5), so an encoder whose
+  labels match the palette writes text onto a page.
 
 ## 13.7 The canvas never does the thinking
 
@@ -178,7 +180,7 @@ one layout reach a different layout of the same kind.
 
 ## 13.11 Open questions
 
-- The spelling of `.at` and `.of`, and of writing a whole word or line into a space at once (likely an encoder's job).
+- The spelling of `.at`, `.of` and `.lay`, and laying along other dimensions.
 - Palettes of colours, and of symbols in colour.
 - Whether a space holds activity more steadily than a volume (the tape's stability), and whether that is just a matter
   of its settings.

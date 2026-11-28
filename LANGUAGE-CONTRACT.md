@@ -248,7 +248,7 @@ nothing about volumes. An encoder returns encodings, which belong to no volume; 
 own cell sets when asked.
 
 ```
-let symbols: Encoder = Encoder(split: "character", cells: 1)
+let symbols: Encoder = Encoder(split: "character", cells: 1, labels: "0123456789+")
 let sum_encoding: List[Encoding] = symbols.encode("3+4")
 let digits: Volume = Volume(size: 64, density: 2% to 10%)
 let first_symbol: CellSet[digits] = digits{sum_encoding[1]}

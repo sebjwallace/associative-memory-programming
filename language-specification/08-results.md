@@ -42,7 +42,7 @@ Others (stepping along transitions, letting activity settle) are expected and no
 - **version:** which version of the substrate answered.
 
 ```
-let words: Encoder = Encoder(split: "word", cells: 1)
+let words: Encoder = Encoder(split: "word", cells: 1, labels: "apple red sweet cherry sour lemon yellow")
 let fruit: Volume = Volume(size: 64, density: 2% to 10%)
 
 let apple: Assembly[fruit] = write fruit using words <"apple", "red", "sweet"> fixed

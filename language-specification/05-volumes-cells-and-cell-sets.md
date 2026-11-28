@@ -131,7 +131,7 @@ These are plain set operations on cells. They do not consult the substrate, form
 they return a `CellSet`, not a `Result`.
 
 ```
-let words: Encoder = Encoder(split: "word", cells: 1)
+let words: Encoder = Encoder(split: "word", cells: 1, labels: "apple red sweet cherry sour lemon yellow")
 let fruit: Volume = Volume(size: 64, density: 2% to 10%)
 
 let apple: CellSet[fruit] = fruit{words.encode("apple red sweet")}

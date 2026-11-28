@@ -31,7 +31,7 @@ may change its spelling without the construct changing its meaning.
 | 3 | [Types](03-types.md) | Mostly stable |
 | 4 | [Values, declarations and scope](04-values-and-declarations.md) | Mostly stable |
 | 5 | [Volumes, cells and cell sets](05-volumes-cells-and-cell-sets.md) | Stable, operators in progress |
-| 6 | [Encoders and encodings](06-encoders-and-encodings.md) | Stable |
+| 6 | [Encoders and encodings](06-encoders-and-encodings.md) | Stable; declared labels and laying into spaces in progress |
 | 7 | [Structure: assemblies, writing and learning](07-structure.md) | Mostly stable |
 | 8 | [Asking the substrate: results](08-results.md) | In progress |
 | 9 | [Heat](09-heat.md) | Mostly stable |
