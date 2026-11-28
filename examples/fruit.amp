@@ -143,6 +143,31 @@ let sour_things: Assembly[fruit] = learn_shared(fruit, cherry_fruit, lemon_fruit
 let apple_is_fixed: Bool = apple_fruit.fixed
 let sour_source: Source = sour_things.source
 
+// ── Asking ───────────────────────────────────────────────────────────────────
+// Asking a volume gives a result: what the cue completed to, the rivals that
+// tied and were held open, and the heat left over (chapter 8). Rivals compete
+// for the cue's cells, the one accounting for more of them wins, and fixed
+// structure always wins. Asking only reads: it needs no mut.
+
+let apple_asked: Result[fruit] = complete(fruit, fruit{words{"apple"}})   // apple, with red and sweet recalled
+let red_asked: Result[fruit] = complete(fruit, fruit{words{"red"}})       // apple and cherry both have red; apple is fixed
+let sour_asked: Result[fruit] = complete(fruit, fruit{words{"sour"}})     // sour settles; cherry or lemon is held open
+let apple_and_more: Result[fruit] = complete(fruit, fruit{words{"apple"}, 64})   // nothing explains cell 64: heat
+
+// Touching reaches everything, ranked, and nothing competes.
+let sour_touched: Result[fruit] = touch(fruit, fruit{words{"sour"}})
+
+// A result can be examined: its heat, and the rivals it held open.
+let sour_heat: Heat[fruit] = sour_asked.heat
+let sour_rivals: List[Assembly[fruit]] = sour_asked.ties
+let sour_is_settled: Bool = sour_asked.settled
+
+fn fruit_like(fruit: Volume, words_from: Encoder, description: Text) -> Result[fruit] {
+   return complete(fruit, fruit{words_from.encode(description)})
+}
+
+let red_and_sour: Result[fruit] = fruit_like(fruit, words, "red sour")
+
 // ── Space ────────────────────────────────────────────────────────────────────
 // Spatial memory is a type of its own: a Space has points laid out in a shape,
 // each holding the same number of cells (its capacity), and a density per
@@ -197,5 +222,5 @@ let cherry_in_bowl: CellSet[bowl] = bowl.at(3, 3, 2)
 let bowl_filled: CellSet[bowl] = bowl_bottom + cherry_in_bowl
 
 // ── Coming next ──────────────────────────────────────────────────────────────
-// Asking the volume what it knows (chapter 8): complete(fruit, fruit{words{"red"}})
-// gives back apple and cherry, and holds the tie between them. Then heat.
+// Tests (chapter 11), so a program can check itself: test "apple is red" { ... }.
+// Then volumes that run: activity and heat that move, moment by moment.

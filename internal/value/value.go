@@ -26,12 +26,15 @@ const (
 	ListKind
 	AssemblyKind
 	SourceKind
+	ResultKind
+	HeatKind
 )
 
 var kindNames = map[Kind]string{
 	IntKind: "Int", RatioKind: "Ratio", TextKind: "Text", BoolKind: "Bool",
 	VolumeKind: "Volume", SpaceKind: "Space", PaletteKind: "Palette", CellSetKind: "CellSet",
 	EncoderKind: "Encoder", EncodingKind: "Encoding", ListKind: "List", AssemblyKind: "Assembly", SourceKind: "Source",
+	ResultKind: "Result", HeatKind: "Heat",
 }
 
 // Type is a type a value can have. Types that belong to a volume, such as
@@ -60,7 +63,11 @@ var (
 // BelongsToHolder reports whether values of the type belong to a volume or
 // space, and name it: CellSet[fruit], Assembly[fruit].
 func (valueType Type) BelongsToHolder() bool {
-	return valueType.Kind == CellSetKind || valueType.Kind == AssemblyKind
+	switch valueType.Kind {
+	case CellSetKind, AssemblyKind, ResultKind, HeatKind:
+		return true
+	}
+	return false
 }
 
 // ListType is the type of a list of items of a type: List[Encoding].
@@ -92,6 +99,8 @@ func (valueType Type) Describe() string {
 		return "a CellSet of " + valueType.Volume
 	case AssemblyKind:
 		return "an Assembly of " + valueType.Volume
+	case ResultKind, HeatKind:
+		return "a " + kindNames[valueType.Kind] + " of " + valueType.Volume
 	case EncoderKind, EncodingKind:
 		return "an " + valueType.String()
 	}

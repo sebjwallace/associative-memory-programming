@@ -168,6 +168,8 @@ func (checker *checker) method(method *syntax.Method, in *scope) (value.Type, bo
 	case targetType.Kind == value.SpaceKind && (name.Text == "at" || name.Text == "of" || name.Text == "lay"):
 	case targetType.Kind == value.EncoderKind && name.Text == "encode":
 		return checker.encode(method, in)
+	case targetType.Kind == value.HeatKind && name.Text == "at":
+		return checker.heatAt(method, in, targetType)
 	case targetType.Kind == value.VolumeKind && (name.Text == "at" || name.Text == "of"):
 		checker.report(name.Start, name.End, ".%s finds cells by where they are in a space, and a volume has no shape: "+
 			"pick a volume's cells by index, as in fruit{3}", name.Text)

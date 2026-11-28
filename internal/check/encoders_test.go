@@ -105,7 +105,7 @@ func TestEncoderProblems(t *testing.T) {
 	expectProblem(t, fruitWords+`let red: Encoding = words.decode("red")`, source.Checking, 2, 27, "an Encoder has no method called decode")
 	expectProblem(t, fruitWords+`let same: Bool = words{"red"} == words{"red"}`, source.Checking, 2, 18, "can't compare Encoding values")
 	expectProblem(t, fruitWords+`let one: Int = 3[1]`, source.Checking, 2, 16, "[ ] picks an item from a list, but this is an Int")
-	expectProblem(t, `let counts: List[Volume] = 1`, source.Checking, 1, 18, "so far a List can hold")
+	expectProblem(t, `let counts: List[Volume] = 1`, source.Checking, 1, 18, "a List can't hold Volumes yet")
 	expectProblem(t, `let counts: List = 1`, source.Checking, 1, 13, "written in brackets: List[Encoding]")
 }
 

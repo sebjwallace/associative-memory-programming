@@ -50,8 +50,8 @@ func (declaration *Declaration) End() Pos   { return declaration.Value.End() }
 // types that have them, as in CellSet[fruit].
 type TypeExpr struct {
 	Name       Token
-	Parameters []Token
-	Close      Token // the ], when there are parameters
+	Parameters []*TypeExpr // a parameter is a type, or the name of a volume: List[CellSet[fruit]]
+	Close      Token       // the ], when there are parameters
 }
 
 func (typeExpr *TypeExpr) Start() Pos { return typeExpr.Name.Start }

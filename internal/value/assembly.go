@@ -10,7 +10,8 @@ import (
 // container: it can be examined and composed, never edited.
 type Assembly struct {
 	volume *Volume
-	Number int // its place in the volume's structure, counted from 1, in the order written
+	Name   string // the let that holds it, if one does: the name results show it by
+	Number int    // its place in the volume's structure, counted from 1, in the order written
 	Cells  CellSet
 	Fixed  bool // can never be outcompeted (chapter 7.4)
 	Source Source
@@ -47,6 +48,15 @@ func (volume *Volume) Structure(version int) []*Assembly {
 }
 
 func (assembly *Assembly) Type() Type { return AssemblyType(assembly.volume.Name) }
+
+// Label gives the assembly's name for showing it in a result: the let that
+// holds it, or its number when nothing does.
+func (assembly *Assembly) Label() string {
+	if assembly.Name != "" {
+		return assembly.Name
+	}
+	return fmt.Sprintf("assembly %d", assembly.Number)
+}
 
 // Volume gives the volume the assembly is in.
 func (assembly *Assembly) Volume() *Volume { return assembly.volume }

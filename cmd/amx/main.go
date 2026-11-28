@@ -60,6 +60,8 @@ type valueReport struct {
 	// For an encoding, or a list of them: each one's label, indexes and source.
 	Encodings []encodingReport `json:"encodings,omitempty"`
 	Assembly  *assemblyReport  `json:"assembly,omitempty"`
+	Result    *resultReport    `json:"result,omitempty"`
+	Heat      *heatReport      `json:"heat,omitempty"`
 }
 
 type volumeReport struct {
@@ -72,6 +74,56 @@ type volumeReport struct {
 	// Given with the volume itself, not with each of its cell sets.
 	Version   *int              `json:"version,omitempty"`
 	Structure *[]assemblyReport `json:"structure,omitempty"`
+}
+
+// resultReport is what asking a volume gave: what completed (or, for touch,
+// was reached), each group of rivals held in a tie, the heat, the cue and the
+// version of the structure that answered.
+type resultReport struct {
+	Asked     string              `json:"asked"`
+	Completed []candidateReport   `json:"completed"`
+	Ties      [][]candidateReport `json:"ties"`
+	Settled   bool                `json:"settled"`
+	Heat      heatReport          `json:"heat"`
+	Cue       []int               `json:"cue"`
+	Version   int                 `json:"version"`
+}
+
+type candidateReport struct {
+	Assembly int    `json:"assembly"` // its number in the volume's structure
+	Name     string `json:"name,omitempty"`
+	Given    int    `json:"given"`
+	Recalled int    `json:"recalled"`
+}
+
+type heatReport struct {
+	Unexplained []int `json:"unexplained"`
+	Contested   []int `json:"contested"`
+	Total       int   `json:"total"`
+}
+
+func describeHeat(heat value.Heat) heatReport {
+	return heatReport{append([]int{}, heat.Unexplained.Indexes()...), append([]int{}, heat.Contested.Indexes()...), heat.Total()}
+}
+
+func describeResult(result value.Result) *resultReport {
+	candidate := func(found value.Candidate) candidateReport {
+		return candidateReport{found.Assembly.Number, found.Assembly.Name, found.Given, found.Recalled}
+	}
+	report := &resultReport{Asked: result.Asked, Completed: []candidateReport{}, Ties: [][]candidateReport{},
+		Settled: result.Settled(), Heat: describeHeat(result.Heat), Cue: append([]int{}, result.Cue.Indexes()...),
+		Version: result.Version}
+	for _, found := range result.Completed {
+		report.Completed = append(report.Completed, candidate(found))
+	}
+	for _, group := range result.Ties {
+		var tie []candidateReport
+		for _, found := range group {
+			tie = append(tie, candidate(found))
+		}
+		report.Ties = append(report.Ties, tie)
+	}
+	return report
 }
 
 type assemblyReport struct {
@@ -291,6 +343,11 @@ func describeDrawable(report *valueReport, shown value.Value, version int) {
 	case *value.Assembly:
 		assembly := describeAssembly(shown)
 		report.Assembly = &assembly
+	case value.Result:
+		report.Result = describeResult(shown)
+	case value.Heat:
+		heat := describeHeat(shown)
+		report.Heat = &heat
 	case *value.Space:
 		report.Space = describeSpace(shown)
 	case value.CellSet:

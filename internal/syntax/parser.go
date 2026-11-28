@@ -217,10 +217,14 @@ func (parser *parser) typeExpr() *TypeExpr {
 	parser.advance()
 	for {
 		parameter := parser.peek()
-		if parameter.Kind != Name && parameter.Kind != TypeName {
+		switch parameter.Kind {
+		case TypeName:
+			typeExpr.Parameters = append(typeExpr.Parameters, parser.typeExpr())
+		case Name:
+			typeExpr.Parameters = append(typeExpr.Parameters, &TypeExpr{Name: parser.advance()})
+		default:
 			parser.fail(parameter, "expected a type's parameter, such as the fruit in CellSet[fruit], but found "+describe(parameter))
 		}
-		typeExpr.Parameters = append(typeExpr.Parameters, parser.advance())
 		if parser.peek().Kind != Comma {
 			break
 		}

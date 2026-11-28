@@ -138,6 +138,21 @@ func Expr(expr syntax.Expr, scope Scope) (value.Value, *source.Problem) {
 			return value.NewText(target.Label), nil
 		case *value.Encoder:
 			return value.NewIntFromGo(target.Width()), nil
+		case value.Result:
+			return resultField(target, expr.Name.Text), nil
+		case value.Heat:
+			switch expr.Name.Text {
+			case "cells":
+				return target.Cells(), nil
+			case "unexplained":
+				return target.Unexplained, nil
+			case "contested":
+				return target.Contested, nil
+			case "total":
+				return value.NewIntFromGo(target.Total()), nil
+			}
+			proportion, _ := value.NewRatio(value.NewIntFromGo(target.Total()), value.NewIntFromGo(target.Volume().Size))
+			return proportion, nil
 		case *value.Assembly:
 			switch expr.Name.Text {
 			case "cells":
@@ -290,6 +305,9 @@ func method(expr *syntax.Method, scope Scope) (value.Value, *source.Problem) {
 		}
 		arguments = append(arguments, worked)
 	}
+	if heat, isHeat := target.(value.Heat); isHeat {
+		return value.NewIntFromGo(heat.At(arguments[0].(value.CellSet))), nil
+	}
 	if encoder, isEncoder := target.(*value.Encoder); isEncoder {
 		encodings, failure := encoder.Encode(arguments[0].(value.Text).String(), sourceOf(expr))
 		if failure != nil {
@@ -363,6 +381,10 @@ func call(expr *syntax.Call, scope Scope) (value.Value, *source.Problem) {
 		arguments = append(arguments, argumentValue)
 	}
 	switch expr.Callee.Text {
+	case "complete":
+		return arguments[0].(*value.Volume).Complete(arguments[1].(value.CellSet)), nil
+	case "touch":
+		return arguments[0].(*value.Volume).Touch(arguments[1].(value.CellSet)), nil
 	case "Ratio":
 		ratio, failure := value.NewRatio(arguments[0].(value.Int), arguments[1].(value.Int))
 		if failure != nil {
@@ -428,6 +450,10 @@ func bind(declaration *syntax.Declaration, bound value.Value) value.Value {
 		holder.Name = declaration.Name.Text
 	case *value.Space:
 		holder.Name = declaration.Name.Text
+	case *value.Assembly:
+		if holder.Name == "" {
+			holder.Name = declaration.Name.Text // the first let to hold an assembly names it
+		}
 	}
 	return bound
 }
@@ -526,4 +552,34 @@ func write(expr *syntax.Write, scope Scope) (value.Value, *source.Problem) {
 		return nil, problemAt(expr, failure.Error())
 	}
 	return assembly, nil
+}
+
+// resultField gives a field of a result.
+func resultField(result value.Result, name string) value.Value {
+	assemblies := func(found []*value.Assembly) value.List {
+		list := value.List{Of: value.AssemblyType(result.Volume.Name)}
+		for _, assembly := range found {
+			list.Items = append(list.Items, assembly)
+		}
+		return list
+	}
+	switch name {
+	case "cells":
+		return result.Cells()
+	case "cue":
+		return result.Cue
+	case "candidates":
+		var completed []*value.Assembly
+		for _, candidate := range result.Completed {
+			completed = append(completed, candidate.Assembly)
+		}
+		return assemblies(completed)
+	case "ties":
+		return assemblies(result.Tied())
+	case "settled":
+		return value.NewBool(result.Settled())
+	case "heat":
+		return result.Heat
+	}
+	return value.NewIntFromGo(result.Version)
 }

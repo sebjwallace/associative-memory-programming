@@ -57,13 +57,17 @@ var (
 	// grid's outline still shows).
 	inSetColour  = lipgloss.Color("117") // the cells of the set
 	outSetColour = lipgloss.Color("0")   // the other cells
+	hotColour    = lipgloss.Color("203") // cells with heat: what doesn't fit
 
 	pictureTitleStyle = lipgloss.NewStyle().Bold(true)
 	pictureNoteStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	inSetStyle        = lipgloss.NewStyle().Foreground(inSetColour).Bold(true)
 	outSetStyle       = lipgloss.NewStyle().Foreground(outSetColour)
 	severalStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
+	hotStyle          = lipgloss.NewStyle().Foreground(hotColour).Bold(true)
 )
+
+const hotCell = "◆"
 
 // niceColumns are the row lengths a line of cells may be folded into: round
 // numbers, so the index of any cell is easy to find from its row's first.
@@ -77,6 +81,7 @@ type drawing struct {
 	caption string // a line saying what is shown; empty to describe the cells
 	holder  value.Holder
 	cells   *value.CellSet // the cells marked, if any
+	hot     *value.CellSet // cells with heat, drawn over the rest, if any
 }
 
 // pictured gives what a value draws as, if it is drawn: a volume or space, a
@@ -87,26 +92,35 @@ func pictured(name string, shown value.Value, version int) (drawing, bool) {
 	case *value.Volume:
 		structure := shown.Structure(version)
 		if len(structure) == 0 {
-			return drawing{title: name, marks: name, holder: shown}, true
+			return drawing{title: name, marks: "in " + name, holder: shown}, true
 		}
 		covered := structure[0].Cells
 		for _, assembly := range structure[1:] {
 			joined, _ := value.Binary(value.Add, covered, assembly.Cells)
 			covered = joined.(value.CellSet)
 		}
-		return drawing{title: name, marks: "its structure", holder: shown, cells: &covered,
+		return drawing{title: name, marks: "in its structure", holder: shown, cells: &covered,
 			caption: fmt.Sprintf("%s binding %d of its %d cells", counted(len(structure), "assembly", "assemblies"),
 				covered.Count(), shown.Size)}, true
 	case *value.Space:
-		return drawing{title: name, marks: name, holder: shown}, true
+		return drawing{title: name, marks: "in " + name, holder: shown}, true
 	case value.CellSet:
-		return drawing{title: name, marks: name, holder: shown.Holder(), cells: &shown}, true
+		return drawing{title: name, marks: "in " + name, holder: shown.Holder(), cells: &shown}, true
+	case value.Result:
+		completed, heat := shown.Cells(), shown.Heat.Cells()
+		marks := "what it found"
+		return drawing{title: name, marks: marks, holder: shown.Volume, cells: &completed, hot: &heat,
+			caption: shown.Show()}, true
+	case value.Heat:
+		heat := shown.Cells()
+		return drawing{title: name, marks: name, holder: shown.Volume(), hot: &heat,
+			caption: counted(shown.Total(), "cell", "cells") + " with heat: " + shown.Show()}, true
 	case *value.Assembly:
 		fixed := ""
 		if shown.Fixed {
 			fixed = ", fixed"
 		}
-		return drawing{title: name, marks: name, holder: shown.Volume(), cells: &shown.Cells,
+		return drawing{title: name, marks: "in " + name, holder: shown.Volume(), cells: &shown.Cells,
 			caption: fmt.Sprintf("assembly %d of %s: %s%s, %s", shown.Number, shown.Volume().Name,
 				counted(shown.Cells.Count(), "cell", "cells"), fixed, shown.Source.Show())}, true
 	}
@@ -131,15 +145,18 @@ func picture(drawn drawing, width, height int, chosen look, layer int) []string 
 	var grid []string
 	var legend string
 	var notes []string
+	hot := func(index int) bool { return drawn.hot != nil && drawn.hot.Has(index) }
 	switch holder := holder.(type) {
 	case *value.Volume:
 		layout := lineLayout(holder.Size, width, room, chosen, "a line of cells with no shape")
-		grid, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil)
+		grid, legend = layout.drawMarks(name, func(index int) bool { return cells != nil && cells.Has(index) }, cells != nil,
+			hot, drawn.hot != nil)
 		notes = layout.notes
 	case *value.Space:
 		if holder.Capacity == 1 {
 			layout := spaceLayout(holder, width, room, chosen, layer, true)
-			grid, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil)
+			grid, legend = layout.drawMarks(name, func(point int) bool { return cells != nil && cells.Has(point) }, cells != nil,
+				hot, drawn.hot != nil)
 			notes = layout.notes
 		} else {
 			layout := spaceLayout(holder, width, room, chosen, layer, false)
@@ -342,8 +359,10 @@ func (layout grid) label(row int) string {
 	return pictureNoteStyle.Render(fmt.Sprintf("%*d ", layout.gutter-1, layout.rowLabel(row)))
 }
 
-// drawMarks draws units that are in a set or not: pixels, or dots.
-func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool) ([]string, string) {
+// drawMarks draws units that are in a set or not, and that hold heat or not:
+// pixels, or dots. Heat is drawn over the rest, since it is where the
+// attention belongs.
+func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool, hot func(unit int) bool, heated bool) ([]string, string) {
 	if layout.look == dotLook {
 		var lines []string
 		for row := 0; row < layout.shownRows; row++ {
@@ -353,6 +372,8 @@ func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool)
 				unit, exists := layout.unit(row, column)
 				switch {
 				case !exists:
+				case hot(unit):
+					line.WriteString(hotStyle.Render(hotCell) + " ")
 				case has(unit):
 					line.WriteString(inSetStyle.Render(cellInSet) + " ")
 				default:
@@ -363,21 +384,35 @@ func (layout grid) drawMarks(name string, has func(unit int) bool, marking bool)
 		}
 		legend := outSetStyle.Render(cellOutSet) + pictureNoteStyle.Render(" a cell")
 		if marking {
-			legend = inSetStyle.Render(cellInSet) + pictureNoteStyle.Render(" in "+name+"  ") + legend
+			legend = inSetStyle.Render(cellInSet) + pictureNoteStyle.Render(" "+name+"  ") + legend
+		}
+		if heated {
+			legend = hotStyle.Render(hotCell) + pictureNoteStyle.Render(" heat  ") + legend
 		}
 		return lines, legend
 	}
-	return layout.pixels(has), pixelLegend(name, marking)
+	legend := pixelLegend(name, marking)
+	if heated {
+		if lipgloss.ColorProfile() == termenv.Ascii {
+			legend += pictureNoteStyle.Render(" · heat shows in colour, or as ◆ in the dots (z)")
+		} else {
+			legend = hotStyle.Render("■") + pictureNoteStyle.Render(" heat  ") + legend
+		}
+	}
+	return layout.pixels(has, hot), legend
 }
 
 // pixels draws two rows of units to each line of text: the upper half of each
 // character is a unit of the upper row, and the lower half the unit below it.
 // With colour, the colour of each half says whether its unit is in; without,
 // the shape of the character does.
-func (layout grid) pixels(has func(int) bool) []string {
+func (layout grid) pixels(has, hot func(int) bool) []string {
 	plain := lipgloss.ColorProfile() == termenv.Ascii
 	colour := func(unit int) lipgloss.Color {
-		if has(unit) {
+		switch {
+		case hot(unit):
+			return hotColour
+		case has(unit):
 			return inSetColour
 		}
 		return outSetColour
@@ -415,11 +450,11 @@ func pixelLegend(name string, marking bool) string {
 		if !marking {
 			return pictureNoteStyle.Render("two to a character, one above the other")
 		}
-		return pictureNoteStyle.Render("in " + name + ": ▀ upper, ▄ lower, █ both")
+		return pictureNoteStyle.Render(name + ": ▀ upper, ▄ lower, █ both")
 	}
 	legend := outSetStyle.Render("■") + pictureNoteStyle.Render(" a cell")
 	if marking {
-		legend = inSetStyle.Render("■") + pictureNoteStyle.Render(" in "+name+"  ") + legend
+		legend = inSetStyle.Render("■") + pictureNoteStyle.Render(" "+name+"  ") + legend
 	}
 	return legend
 }

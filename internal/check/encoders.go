@@ -122,9 +122,12 @@ func (checker *checker) listType(typeExpr *syntax.TypeExpr, in *scope) (value.Ty
 		return value.NoType, false
 	}
 	item := typeExpr.Parameters[0]
-	of, known := ordinaryTypes[item.Text]
-	if !known || of.HoldsCells() {
-		checker.report(item.Start, item.End, "so far a List can hold Ints, Ratios, Texts, Bools, Palettes, Encoders and Encodings, not %s", item.Text)
+	of, ok := checker.typeExpr(item, in)
+	if !ok {
+		return value.NoType, false
+	}
+	if of.HoldsCells() || of.Kind == value.ListKind {
+		checker.report(item.Start(), item.End(), "a List can't hold %ss yet: each is part of the substrate, or a list itself", of)
 		return value.NoType, false
 	}
 	return value.ListType(of), true

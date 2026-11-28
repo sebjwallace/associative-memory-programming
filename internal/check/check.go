@@ -38,11 +38,11 @@ var ordinaryTypes = map[string]value.Type{
 
 // laterTypes are AMP's types that are specified but not built yet.
 var laterTypes = map[string]string{
-	"Result": "results aren't", "Heat": "heat isn't", "HeatModel": "heat models aren't",
+	"HeatModel": "heat models aren't",
 }
 
 const typesSoFar = "so far values are Int, Ratio, Text, Bool, Volume, Space, Palette, Encoder, Encoding, Source, " +
-	"CellSet[volume or space], Assembly[volume] or List[...]"
+	"CellSet[volume or space], Assembly[volume], Result[volume], Heat[volume] or List[...]"
 
 // signature is what a call needs to know about a function.
 type signature struct {
@@ -78,10 +78,11 @@ type scope struct {
 	everywhere map[string]syntax.Token
 	visible    map[string]named
 	current    *syntax.Declaration // the declaration being checked, if any
+	uses       map[string]int      // how many times each name has been used
 }
 
 func newScope(function *syntax.Function) *scope {
-	return &scope{function: function, everywhere: map[string]syntax.Token{}, visible: map[string]named{}}
+	return &scope{function: function, everywhere: map[string]syntax.Token{}, visible: map[string]named{}, uses: map[string]int{}}
 }
 
 type checker struct {
@@ -123,7 +124,7 @@ func Check(file *syntax.File) (*Program, []source.Problem) {
 		}
 	}
 	for _, function := range file.Functions {
-		if checker.functions[function.Name.Text].function == function && checker.body(function) {
+		if found := checker.functions[function.Name.Text]; found != nil && found.function == function && checker.body(function) {
 			program.Functions[function.Name.Text] = function
 		}
 	}
@@ -177,6 +178,10 @@ func (checker *checker) signature(function *syntax.Function) {
 	if earlier, taken := checker.functions[name.Text]; taken {
 		checker.report(name.Start, name.End, "a function called %s is already declared on line %d",
 			name.Text, earlier.function.Name.Start.Line)
+		return
+	}
+	if name.Text == "complete" || name.Text == "touch" {
+		checker.report(name.Start, name.End, "%s is one of AMP's primitives for asking a volume, so it can't be declared again", name.Text)
 		return
 	}
 
@@ -340,6 +345,15 @@ func (checker *checker) body(function *syntax.Function) bool {
 	}
 
 	resultType, resultOK := checker.expr(function.Result, in)
+	// A result must be used (chapter 8.4): one kept in a let and never looked
+	// at again is a question whose answer, heat and ties are silently dropped.
+	for _, declaration := range function.Body {
+		if found := in.visible[declaration.Name.Text]; found.valueType.Kind == value.ResultKind && in.uses[declaration.Name.Text] == 0 {
+			checker.report(declaration.Name.Start, declaration.Name.End, "%s is a result that is never used: its answer, "+
+				"heat and ties would be dropped. Examine it, return it or pass it on", declaration.Name.Text)
+			ok = false
+		}
+	}
 	if resultOK && found.result.Known() && resultType != found.result {
 		checker.reportAt(function.Result, "%s returns %s, but this is %s",
 			function.Name.Text, found.result.Describe(), resultType.Describe())
@@ -363,7 +377,7 @@ func (checker *checker) body(function *syntax.Function) bool {
 func (checker *checker) typeExpr(typeExpr *syntax.TypeExpr, in *scope) (value.Type, bool) {
 	name := typeExpr.Name
 	switch name.Text {
-	case "CellSet", "Assembly":
+	case "CellSet", "Assembly", "Result", "Heat":
 		return checker.cellSetType(typeExpr, in)
 	case "List":
 		return checker.listType(typeExpr, in)
@@ -391,18 +405,27 @@ func (checker *checker) cellSetType(typeExpr *syntax.TypeExpr, in *scope) (value
 		checker.report(typeExpr.Start(), typeExpr.End(), "a %s belongs to one volume, written in brackets: %s[fruit]", kind, kind)
 		return value.NoType, false
 	}
-	volume := typeExpr.Parameters[0]
+	if len(typeExpr.Parameters[0].Parameters) > 0 {
+		checker.report(typeExpr.Start(), typeExpr.End(), "a %s belongs to a volume, named in brackets: %s[fruit]", kind, kind)
+		return value.NoType, false
+	}
+	volume := typeExpr.Parameters[0].Name
 	found, visible := in.visible[volume.Text]
 	make := func(holder string) value.Type {
-		if kind == "Assembly" {
+		switch kind {
+		case "Assembly":
 			return value.AssemblyType(holder)
+		case "Result":
+			return value.ResultType(holder)
+		case "Heat":
+			return value.HeatType(holder)
 		}
 		return value.CellSetType(holder)
 	}
 	switch {
-	case visible && kind == "Assembly" && found.valueType.Kind == value.SpaceKind:
-		checker.report(volume.Start, volume.End, "%s is a space, and spaces hold activity, not structure: assemblies are written "+
-			"into volumes (whether structure forms in spaces is an open question, chapter 13.11)", volume.Text)
+	case visible && kind != "CellSet" && found.valueType.Kind == value.SpaceKind:
+		checker.report(volume.Start, volume.End, "%s is a space, and spaces hold activity, not structure: a %s belongs to "+
+			"a volume (whether structure forms in spaces is an open question, chapter 13.11)", volume.Text, kind)
 	case visible && found.valueType.HoldsCells():
 		return make(volume.Text), true
 	case visible && !found.valueType.Known():
@@ -488,6 +511,9 @@ func (checker *checker) expr(expr syntax.Expr, in *scope) (value.Type, bool) {
 
 func (checker *checker) name(name syntax.Token, in *scope) (value.Type, bool) {
 	found, visible := in.visible[name.Text]
+	if visible {
+		in.uses[name.Text]++
+	}
 	inConst := in.current != nil && in.current.IsConst()
 	switch {
 	case !visible && in.current != nil && name.Text == in.current.Name.Text:
@@ -596,6 +622,10 @@ func (checker *checker) field(field *syntax.Field, in *scope) (value.Type, bool)
 	case targetType.Kind == value.AssemblyKind:
 		checker.report(field.Name.Start, field.Name.End, "an Assembly has no field called %s: so far it has cells, fixed, source and size", name)
 		return value.NoType, false
+	case targetType.Kind == value.ResultKind:
+		return checker.resultField(field, targetType)
+	case targetType.Kind == value.HeatKind:
+		return checker.heatField(field, targetType)
 	case targetType.Kind == value.EncoderKind && name == "width":
 		return value.IntType, true
 	case targetType.HoldsCells() && (name == "activity" || name == "heat"):
@@ -633,6 +663,8 @@ func (checker *checker) call(call *syntax.Call, in *scope) (value.Type, bool) {
 		checker.reportAt(call, "an assembly is structure written into a volume, not a value made by calling: "+
 			"write it, as in write fruit using words <\"apple\", \"red\">")
 		return value.NoType, false
+	case "complete", "touch":
+		return checker.ask(call, in)
 	}
 	found, known := checker.functions[callee.Text]
 	switch {
